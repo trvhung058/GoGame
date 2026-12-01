@@ -27,7 +27,7 @@ class Game {
         Button ContinueButton;
         Button LoadButton;
         Button NewGameButton;
-        Button SkinsButton;
+        Button SettingButton;
         Button ExitButton;
 
         // Size selection buttons
@@ -48,7 +48,7 @@ class Game {
         Button UltimateButton;
         Button BackFromDiffButton;
         
-        Button BackFromSkinButton;
+        Button BackFromSettingButton;
 
         // Gameplay buttons
         Button PassButton;
@@ -68,11 +68,12 @@ class Game {
         float aiThinkTimer = 0.0f;
         bool hasPendingPointlessWarning = false;
         Point pendingWarningCell{ 0, 0 };
-        std::string loadErrorMessage; 
+        std::string loadErrorMessage;
+        double loadErrorExpireTime = 0.0; 
 
         enum Scene {
             MENU,
-            SKIN,
+            SETTING,
             MODE,
             DIFFICULTY,
             SIZE,
@@ -93,8 +94,8 @@ class Game {
         void UpdateSelectDifficulty();
         void DrawSelectDifficulty();
 
-        void UpdateSkin();
-        void DrawSkin();
+        void UpdateSetting();
+        void DrawSetting();
 
         void UpdateGameplay();
         void DrawGameplay();

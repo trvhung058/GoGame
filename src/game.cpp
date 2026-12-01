@@ -35,6 +35,8 @@ Game::Game(){
     const char *btnHovered300 = "assets/button/button_hovered_300.png";
     const char *btnUnhovered200 = "assets/button/button_unhovered_200.png";
     const char *btnHovered200 = "assets/button/button_hovered_200.png";
+    const char *btnSettingUnhovered = "assets/button/setting_button_150_unhovered.png";
+    const char *btnSettingHovered = "assets/button/setting_button_150_hovered.png";
     const char *fontPath = "assets/Font/NotoSerif-Bold.ttf";
 
     titleFont = LoadFontEx(fontPath, 128, 0, 0);
@@ -56,26 +58,24 @@ Game::Game(){
     NewGameButton.LoadFonts(fontPath);
     NewGameButton.SetText("New Game");
 
-    SkinsButton.LoadAssets(btnUnhovered300, btnHovered300);
-    SkinsButton.LoadFonts(fontPath);
-    SkinsButton.SetText("Skins");
+    SettingButton.LoadAssets(btnSettingUnhovered, btnSettingHovered);
+    SettingButton.SetText("");
 
     ExitButton.LoadAssets(btnUnhovered300, btnHovered300);
     ExitButton.LoadFonts(fontPath);
     ExitButton.SetText("Exit");
 
     std::pair<float, float> texSize = NewGameButton.GetSize();
+    std::pair<float, float> settingSize = SettingButton.GetSize();
     float startX = (screenWidth - texSize.first) / 2.0f;
     float startY = 360.0f;
     float spacing = texSize.second + 15.0f;
-    float menuStartY = 345.0f;
-    float menuSpacing = texSize.second + 12.0f;
 
-    ContinueButton.SetPosition(startX, menuStartY);
-    LoadButton.SetPosition(startX, menuStartY + menuSpacing);
-    NewGameButton.SetPosition(startX, menuStartY + menuSpacing * 2.0f);
-    SkinsButton.SetPosition(startX, menuStartY + menuSpacing * 3.0f);
-    ExitButton.SetPosition(startX, menuStartY + menuSpacing * 4.0f);
+    ContinueButton.SetPosition(startX, startY);
+    LoadButton.SetPosition(startX, startY + spacing);
+    NewGameButton.SetPosition(startX, startY + spacing * 2.0f);
+    ExitButton.SetPosition(startX, startY + spacing * 3.0f);
+    SettingButton.SetPosition(40.0f, GetScreenHeight() - settingSize.second - 40.0f);
 
     // ----------------- Size Selection Buttons -----------------
     Size9Button.LoadAssets(btnUnhovered300, btnHovered300);
@@ -146,10 +146,10 @@ Game::Game(){
     UltimateButton.SetPosition(startX, diffStartY + spacing * 3.0f);
     BackFromDiffButton.SetPosition(startX, diffStartY + spacing * 4.0f);
 
-    BackFromSkinButton.LoadAssets(btnUnhovered300, btnHovered300);
-    BackFromSkinButton.LoadFonts(fontPath);
-    BackFromSkinButton.SetText("Back");
-    BackFromSkinButton.SetPosition((screenWidth - texSize.first) / 2.0f, 800.0f);
+    BackFromSettingButton.LoadAssets(btnUnhovered300, btnHovered300);
+    BackFromSettingButton.LoadFonts(fontPath);
+    BackFromSettingButton.SetText("Back");
+    BackFromSettingButton.SetPosition((screenWidth - texSize.first) / 2.0f, 800.0f);
 
     PassButton.LoadAssets(btnUnhovered200, btnHovered200);
     PassButton.LoadFonts(fontPath);
@@ -240,6 +240,11 @@ void Game::DrawPageTitle(const char* title) {
 
 // ======================= MENU =======================
 void Game::UpdateMenu() {
+    if (loadErrorExpireTime > 0.0 && GetTime() >= loadErrorExpireTime) {
+        loadErrorExpireTime = 0.0;
+        loadErrorMessage.clear();
+    }
+
     Vector2 mousePos = GetMousePosition();
     if (ContinueButton.IsClicked(mousePos)) {
         if (loadGame("savegame.json", session)) {
@@ -248,9 +253,11 @@ void Game::UpdateMenu() {
             aiThinkTimer = 0.0f;
             hasPendingPointlessWarning = false;
             loadErrorMessage.clear();
+            loadErrorExpireTime = 0.0;
             currentScreen = (session.mode == GameMode::PvE) ? PVE : PVP;
         } else {
-            loadErrorMessage = "No valid savegame.json found.";
+            loadErrorMessage = "No valid savegame.json found!";
+            loadErrorExpireTime = GetTime() + 3.5;
         }
     }
     else if (LoadButton.IsClicked(mousePos)) {
@@ -262,21 +269,27 @@ void Game::UpdateMenu() {
                 aiThinkTimer = 0.0f;
                 hasPendingPointlessWarning = false;
                 loadErrorMessage.clear();
+                loadErrorExpireTime = 0.0;
                 currentScreen = (session.mode == GameMode::PvE) ? PVE : PVP;
             } else {
                 loadErrorMessage = "Failed to load selected save file!";
+                loadErrorExpireTime = GetTime() + 3.5;
             }
         }
     }
     else if (NewGameButton.IsClicked(mousePos)) {
         loadErrorMessage.clear();
+        loadErrorExpireTime = 0.0;
         currentScreen = SIZE;
     }
-    else if (SkinsButton.IsClicked(mousePos)) {
+    else if (SettingButton.IsClicked(mousePos)) {
         loadErrorMessage.clear();
-        currentScreen = SKIN;
+        loadErrorExpireTime = 0.0;
+        currentScreen = SETTING;
     }
     else if (ExitButton.IsClicked(mousePos)) {
+        loadErrorMessage.clear();
+        loadErrorExpireTime = 0.0;
         currentScreen = EXIT;
     }
 }
@@ -287,13 +300,27 @@ void Game::DrawMenu() {
     ContinueButton.Draw();
     LoadButton.Draw();
     NewGameButton.Draw();
-    SkinsButton.Draw();
     ExitButton.Draw();
+    SettingButton.Draw();
 
-    if (!loadErrorMessage.empty()) {
-        Vector2 msgSize = MeasureTextEx(textFont, loadErrorMessage.c_str(), 26.0f, 1.5f);
-        float msgX = std::round((GetScreenWidth() - msgSize.x) / 2.0f);
-        DrawTextEx(textFont, loadErrorMessage.c_str(), { msgX, 910.0f }, 26.0f, 1.5f, ORANGE);
+    double remaining = loadErrorExpireTime - GetTime();
+    if (remaining > 0.0 && !loadErrorMessage.empty()) {
+        float alpha = std::min(1.0f, static_cast<float>(remaining) / 0.4f);
+        float fontSize = 26.0f;
+        float spacing = 1.5f;
+        Vector2 msgSize = MeasureTextEx(textFont, loadErrorMessage.c_str(), fontSize, spacing);
+        float boxW = std::max(460.0f, msgSize.x + 64.0f);
+        float boxH = 48.0f;
+        float boxX = std::round((GetScreenWidth() - boxW) / 2.0f);
+        float boxY = 14.0f;
+
+        DrawRectangleRounded({ boxX + 3.0f, boxY + 3.0f, boxW, boxH }, 0.2f, 12, Fade(BLACK, 0.45f * alpha));
+        DrawRectangleRounded({ boxX, boxY, boxW, boxH }, 0.2f, 12, Fade(Color{ 42, 16, 16, 255 }, 0.94f * alpha));
+        DrawRectangleRoundedLinesEx({ boxX, boxY, boxW, boxH }, 0.2f, 12, 2.0f, Fade(Color{ 255, 110, 80, 255 }, alpha));
+
+        float msgX = std::round(boxX + (boxW - msgSize.x) / 2.0f);
+        float msgY = std::round(boxY + (boxH - msgSize.y) / 2.0f);
+        DrawTextEx(textFont, loadErrorMessage.c_str(), { msgX, msgY }, fontSize, spacing, Fade(Color{ 255, 230, 220, 255 }, alpha));
     }
 }
 
@@ -449,7 +476,7 @@ static constexpr StoneSkinOption kStoneSkinOptions[3] = {
     { StoneSkinType::PureSolid,   "Pure Solid",   { 1330.0f, 415.0f }, 75.0f }
 };
 
-void Game::UpdateSkin() {
+void Game::UpdateSetting() {
     Vector2 mousePos = GetMousePosition();
 
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
@@ -468,14 +495,14 @@ void Game::UpdateSkin() {
         }
     }
 
-    if (BackFromSkinButton.IsClicked(mousePos)) {
+    if (BackFromSettingButton.IsClicked(mousePos)) {
         currentScreen = MENU;
     }
 }
 
-void Game::DrawSkin() {
+void Game::DrawSetting() {
     background.Draw(true);
-    DrawPageTitle("Skins Customization");
+    DrawPageTitle("Settings");
 
     DrawRectangleRounded({ 50.0f, 220.0f, 650.0f, 380.0f }, 0.05f, 12, Color{ 14, 16, 22, 165 });
     DrawRectangleRoundedLinesEx({ 50.0f, 220.0f, 650.0f, 380.0f }, 0.05f, 12, 1.5f, Fade(GOLD, 0.25f));
@@ -565,7 +592,7 @@ void Game::DrawSkin() {
         DrawTextEx(textFont, opt.name, { c.x - nameSize.x / 2.0f, 525.0f }, 26.0f, 2.0f, isSelected ? GREEN : RAYWHITE);
     }
 
-    BackFromSkinButton.Draw();
+    BackFromSettingButton.Draw();
 }
 
 // ======================= AI TURN HANDLER =======================
@@ -959,8 +986,8 @@ void Game::Draw(){
     case DIFFICULTY:
         DrawSelectDifficulty();
         break;
-    case SKIN:
-        DrawSkin();
+    case SETTING:
+        DrawSetting();
         break;
     case PVP:
     case PVE:
@@ -989,8 +1016,8 @@ void Game::Update(){
     case DIFFICULTY:
         UpdateSelectDifficulty();
         break;
-    case SKIN:
-        UpdateSkin();
+    case SETTING:
+        UpdateSetting();
         break;
     case PVP:
     case PVE:

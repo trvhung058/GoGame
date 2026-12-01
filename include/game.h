@@ -1,4 +1,5 @@
 #pragma once
+#include <future>
 #include <vector>
 #include "raylib.h"
 #include "types.h"     
@@ -67,6 +68,8 @@ class Game {
         int selectedBoardSize = 19;
         AIDifficulty aiDifficulty = AIDifficulty::Easy;
         float aiThinkTimer = 0.0f;
+        bool aiThinking = false;
+        std::future<Move> aiFuture;
         bool hasPendingPointlessWarning = false;
         Point pendingWarningCell{ 0, 0 };
         std::string loadErrorMessage;
@@ -118,6 +121,7 @@ class Game {
         void DrawDeadGroup();
 
         void HandleAITurn();
+        void CancelPendingAI();
 
         void HandleInput();
 

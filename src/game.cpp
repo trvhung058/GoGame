@@ -1,5 +1,6 @@
 #include "game.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <exception>
 #include <fstream>
@@ -221,6 +222,7 @@ Game::Game(){
 }
 
 Game::~Game() {
+    CancelPendingAI();
     UnloadAudioAssets();
     if (titleFont.texture.id != 0) {
         UnloadFont(titleFont);
@@ -745,7 +747,6 @@ void Game::DrawSetting() {
     background.Draw(true);
     DrawPageTitle("Settings");
 
-    // Top row: Board Skins (left) & Stone Skins (right)
     DrawRectangleRounded({ 60.0f, 205.0f, 660.0f, 290.0f }, 0.05f, 12, Color{ 14, 16, 22, 175 });
     DrawRectangleRoundedLinesEx({ 60.0f, 205.0f, 660.0f, 290.0f }, 0.05f, 12, 1.5f, Fade(GOLD, 0.28f));
 
@@ -892,9 +893,48 @@ void Game::DrawSetting() {
 }
 
 // ======================= AI TURN HANDLER =======================
+void Game::CancelPendingAI() {
+    if (aiFuture.valid()) {
+        aiFuture.wait();
+        try {
+            aiFuture.get();
+        } catch (...) {
+        }
+    }
+    aiThinking = false;
+    aiThinkTimer = 0.0f;
+}
+
 void Game::HandleAITurn() {
     if (session.currentState.phase != GamePhase::Playing) return;
     if (session.currentState.sideToMove != Stone::White) return;
+
+    if (aiThinking) {
+        if (!aiFuture.valid()) {
+            aiThinking = false;
+            return;
+        }
+        if (aiFuture.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) {
+            return;
+        }
+
+        Move aiMove{ true, {0, 0} };
+        try {
+            aiMove = aiFuture.get();
+        } catch (const std::exception& exception) {
+            TraceLog(LOG_ERROR, "AI move selection failed: %s", exception.what());
+        } catch (...) {
+            TraceLog(LOG_ERROR, "AI move selection failed with an unknown exception.");
+        }
+
+        aiThinking = false;
+        aiThinkTimer = 0.0f;
+        int prevCapturedTotal = session.currentState.capturedByBlack + session.currentState.capturedByWhite;
+        if (tryPlayMove(session, aiMove)) {
+            PlayMoveSounds(aiMove, prevCapturedTotal);
+        }
+        return;
+    }
 
     aiThinkTimer += GetFrameTime();
     if (aiThinkTimer < 0.4f) {
@@ -902,30 +942,24 @@ void Game::HandleAITurn() {
     }
 
     aiThinkTimer = 0.0f;
-    Move aiMove;
+    aiThinking = true;
 
-    try {
-        if (aiDifficulty == AIDifficulty::Easy) {
-            aiMove = chooseEasyMove(session.currentState, session.positionHistory);
-        } else if (aiDifficulty == AIDifficulty::Medium) {
-            aiMove = chooseMediumMove(session.currentState, Stone::White, session.positionHistory);
-        } else if (aiDifficulty == AIDifficulty::Hard) {
-            aiMove = chooseHardMove(session.currentState, Stone::White, session.positionHistory);
-        } else if (aiDifficulty == AIDifficulty::Ultimate) {
-            aiMove = chooseUltimateMove(session.currentState, Stone::White, session.positionHistory);
+    SessionSnapshot stateCopy = session.currentState;
+    PositionHistory historyCopy = session.positionHistory;
+    AIDifficulty difficulty = aiDifficulty;
+
+    aiFuture = std::async(std::launch::async, [stateCopy, historyCopy, difficulty]() -> Move {
+        if (difficulty == AIDifficulty::Easy) {
+            return chooseEasyMove(stateCopy, historyCopy);
+        } else if (difficulty == AIDifficulty::Medium) {
+            return chooseMediumMove(stateCopy, Stone::White, historyCopy);
+        } else if (difficulty == AIDifficulty::Hard) {
+            return chooseHardMove(stateCopy, Stone::White, historyCopy);
+        } else if (difficulty == AIDifficulty::Ultimate) {
+            return chooseUltimateMove(stateCopy, Stone::White, historyCopy);
         }
-    } catch (const std::exception& exception) {
-        TraceLog(LOG_ERROR, "AI move selection failed: %s", exception.what());
-        aiMove = { true, {0, 0} };
-    } catch (...) {
-        TraceLog(LOG_ERROR, "AI move selection failed with an unknown exception.");
-        aiMove = { true, {0, 0} };
-    }
-
-    int prevCapturedTotal = session.currentState.capturedByBlack + session.currentState.capturedByWhite;
-    if (tryPlayMove(session, aiMove)) {
-        PlayMoveSounds(aiMove, prevCapturedTotal);
-    }
+        return Move{ true, {0, 0} };
+    });
 }
 
 void Game::UpdateTerritoty() {
@@ -1003,11 +1037,13 @@ void Game::UpdateGameplay() {
     }
 
     if (MainMenuButton.IsClicked(mousePos)) {
+        CancelPendingAI();
         hasPendingPointlessWarning = false;
         currentScreen = MENU;
         return;
     }
     else if (GameplaySettingButton.IsClicked(mousePos)) {
+        CancelPendingAI();
         hasPendingPointlessWarning = false;
         returnScreen = currentScreen;
         currentScreen = SETTING;
@@ -1018,9 +1054,9 @@ void Game::UpdateGameplay() {
         return;
     }
     else if (ResetButton.IsClicked(mousePos)) {
+        CancelPendingAI();
         resetSession(session, selectedBoardSize);
         board.SetBoardSize(selectedBoardSize);
-        aiThinkTimer = 0.0f;
         hasPendingPointlessWarning = false;
         return;
     }

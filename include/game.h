@@ -57,6 +57,7 @@ class Game {
         Button ResignButton;
         Button SaveButton;
         Button ResetButton;
+        Button GameplaySettingButton;
         Button MainMenuButton;
 
         // Scoring / Dead-group review buttons
@@ -77,8 +78,9 @@ class Game {
         std::vector<Sound> stonePlaceSounds;
         std::vector<Music> menuMusics;
         int selectedMenuMusic = 0; // 0: Track 1, 1: Track 2, 2: Off
-        int masterVolume = 80;     // 0 - 100
-        bool isDraggingVolumeSlider = false; 
+        int musicVolume = 70;      // 0 - 100
+        int sfxVolume = 85;        // 0 - 100
+        int draggingSlider = 0;    // 0: none, 1: music, 2: sfx
 
         enum Scene {
             MENU,
@@ -89,7 +91,7 @@ class Game {
             PVP,
             PVE,
             EXIT
-        } currentScreen;
+        } currentScreen, returnScreen = MENU;
 
         void UpdateMenu();
         void DrawMenu();
@@ -121,8 +123,11 @@ class Game {
 
         void LoadAudioAssets();
         void UnloadAudioAssets();
+        void ApplyAudioVolumes();
         void UpdateAudio();
         void PlayMoveSounds(const Move& move, int prevCapturedTotal);
+        void LoadSettings();
+        void SaveSettings() const;
 
         void DrawPageTitle(const char* title);
 

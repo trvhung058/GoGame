@@ -2,10 +2,12 @@
 #include <algorithm>
 #include <cmath>
 #include <exception>
+#include <fstream>
 #include <limits>
 #include <string>
 #include <sstream>
 #include <iomanip>
+#include <nlohmann/json.hpp>
 #include "save_load.h"
 #include "ai.h"
 #include "file_dialog.h"
@@ -192,10 +194,15 @@ Game::Game(){
     ResetButton.SetText("Reset");
     ResetButton.SetPosition(col2X, row3Y);
 
+    GameplaySettingButton.LoadAssets(btnUnhovered200, btnHovered200);
+    GameplaySettingButton.LoadFonts(fontPath);
+    GameplaySettingButton.SetText("Settings");
+    GameplaySettingButton.SetPosition(col1X, row4Y);
+
     MainMenuButton.LoadAssets(btnUnhovered200, btnHovered200);
     MainMenuButton.LoadFonts(fontPath);
     MainMenuButton.SetText("Menu");
-    MainMenuButton.SetPosition(colCenterX, row4Y);
+    MainMenuButton.SetPosition(col2X, row4Y);
 
     AcceptButton.LoadAssets(btnUnhovered200, btnHovered200);
     AcceptButton.LoadFonts(fontPath);
@@ -207,8 +214,10 @@ Game::Game(){
     ResumeButton.SetText("Resume");
     ResumeButton.SetPosition(col2X, row1Y);
 
+    LoadSettings();
     LoadAudioAssets();
     currentScreen = MENU;
+    returnScreen = MENU;
 }
 
 Game::~Game() {
@@ -250,12 +259,88 @@ void Game::LoadAudioAssets() {
     }
 
     Button::SetClickSound(&clickSound);
-    SetMasterVolume(static_cast<float>(masterVolume) / 100.0f);
+    ApplyAudioVolumes();
 
     if (selectedMenuMusic >= 0 && selectedMenuMusic < static_cast<int>(menuMusics.size())) {
         if (menuMusics[selectedMenuMusic].frameCount > 0) {
             PlayMusicStream(menuMusics[selectedMenuMusic]);
         }
+    }
+}
+
+void Game::ApplyAudioVolumes() {
+    float bgmVol = static_cast<float>(musicVolume) / 100.0f;
+    float sfxVol = static_cast<float>(sfxVolume) / 100.0f;
+
+    for (Music& m : menuMusics) {
+        if (m.frameCount > 0) {
+            SetMusicVolume(m, bgmVol);
+        }
+    }
+
+    if (clickSound.frameCount > 0) {
+        SetSoundVolume(clickSound, sfxVol);
+    }
+    if (confirmationSound.frameCount > 0) {
+        SetSoundVolume(confirmationSound, sfxVol);
+    }
+    for (Sound& s : stonePlaceSounds) {
+        if (s.frameCount > 0) {
+            SetSoundVolume(s, sfxVol);
+        }
+    }
+}
+
+void Game::LoadSettings() {
+    try {
+        std::ifstream file("settings.json");
+        if (!file.is_open()) return;
+
+        nlohmann::json j = nlohmann::json::object();
+        file >> j;
+
+        if (j.contains("boardSkin") && j["boardSkin"].is_number_integer()) {
+            int skin = j["boardSkin"].get<int>();
+            if (skin >= 0 && skin <= 2) {
+                board.SetBoardSkin(static_cast<BoardSkinType>(skin));
+            }
+        }
+        if (j.contains("stoneSkin") && j["stoneSkin"].is_number_integer()) {
+            int skin = j["stoneSkin"].get<int>();
+            if (skin >= 0 && skin <= 2) {
+                board.SetStoneSkin(static_cast<StoneSkinType>(skin));
+            }
+        }
+        if (j.contains("musicVolume") && j["musicVolume"].is_number_integer()) {
+            musicVolume = std::clamp(j["musicVolume"].get<int>(), 0, 100);
+        }
+        if (j.contains("sfxVolume") && j["sfxVolume"].is_number_integer()) {
+            sfxVolume = std::clamp(j["sfxVolume"].get<int>(), 0, 100);
+        }
+        if (j.contains("selectedMusic") && j["selectedMusic"].is_number_integer()) {
+            int track = j["selectedMusic"].get<int>();
+            if (track >= 0 && track <= 2) {
+                selectedMenuMusic = track;
+            }
+        }
+    } catch (...) {
+    }
+}
+
+void Game::SaveSettings() const {
+    try {
+        nlohmann::json j = {
+            { "boardSkin", static_cast<int>(board.GetBoardSkin()) },
+            { "stoneSkin", static_cast<int>(board.GetStoneSkin()) },
+            { "musicVolume", musicVolume },
+            { "sfxVolume", sfxVolume },
+            { "selectedMusic", selectedMenuMusic }
+        };
+        std::ofstream file("settings.json");
+        if (file.is_open()) {
+            file << j.dump(4);
+        }
+    } catch (...) {
     }
 }
 
@@ -287,14 +372,12 @@ void Game::UnloadAudioAssets() {
 }
 
 void Game::UpdateAudio() {
-    bool inMenuScene = (currentScreen == MENU || currentScreen == SIZE ||
-                        currentScreen == MODE || currentScreen == DIFFICULTY ||
-                        currentScreen == SETTING);
+    bool shouldPlayBgm = (currentScreen != EXIT);
 
     for (int i = 0; i < static_cast<int>(menuMusics.size()); ++i) {
         if (menuMusics[i].frameCount == 0) continue;
 
-        if (inMenuScene && i == selectedMenuMusic) {
+        if (shouldPlayBgm && i == selectedMenuMusic) {
             if (!IsMusicStreamPlaying(menuMusics[i])) {
                 PlayMusicStream(menuMusics[i]);
             }
@@ -387,6 +470,7 @@ void Game::UpdateMenu() {
     else if (SettingButton.IsClicked(mousePos)) {
         loadErrorMessage.clear();
         loadErrorExpireTime = 0.0;
+        returnScreen = MENU;
         currentScreen = SETTING;
     }
     else if (ExitButton.IsClicked(mousePos)) {
@@ -590,8 +674,10 @@ static constexpr MenuMusicOption kMenuMusicOptions[3] = {
     { 2, "Off",     { 1212.5f, 612.0f, 175.0f, 58.0f } }
 };
 
-static constexpr Rectangle kVolumeSliderTrack = { 110.0f, 632.0f, 580.0f, 14.0f };
-static constexpr Rectangle kVolumeSliderHitArea = { 96.0f, 608.0f, 608.0f, 62.0f };
+static constexpr Rectangle kMusicSliderTrack = { 110.0f, 594.0f, 580.0f, 12.0f };
+static constexpr Rectangle kMusicSliderHitArea = { 96.0f, 574.0f, 608.0f, 52.0f };
+static constexpr Rectangle kSfxSliderTrack = { 110.0f, 694.0f, 580.0f, 12.0f };
+static constexpr Rectangle kSfxSliderHitArea = { 96.0f, 674.0f, 608.0f, 52.0f };
 
 void Game::UpdateSetting() {
     Vector2 mousePos = GetMousePosition();
@@ -601,6 +687,7 @@ void Game::UpdateSetting() {
             if (CheckCollisionPointRec(mousePos, opt.rect)) {
                 board.SetBoardSkin(opt.type);
                 if (clickSound.frameCount > 0) PlaySound(clickSound);
+                SaveSettings();
                 break;
             }
         }
@@ -609,6 +696,7 @@ void Game::UpdateSetting() {
             if (CheckCollisionPointCircle(mousePos, opt.center, opt.radius)) {
                 board.SetStoneSkin(opt.type);
                 if (clickSound.frameCount > 0) PlaySound(clickSound);
+                SaveSettings();
                 break;
             }
         }
@@ -617,29 +705,39 @@ void Game::UpdateSetting() {
             if (CheckCollisionPointRec(mousePos, opt.rect)) {
                 selectedMenuMusic = opt.index;
                 if (clickSound.frameCount > 0) PlaySound(clickSound);
+                SaveSettings();
                 break;
             }
         }
 
-        if (CheckCollisionPointRec(mousePos, kVolumeSliderHitArea)) {
-            isDraggingVolumeSlider = true;
+        if (CheckCollisionPointRec(mousePos, kMusicSliderHitArea)) {
+            draggingSlider = 1;
+        } else if (CheckCollisionPointRec(mousePos, kSfxSliderHitArea)) {
+            draggingSlider = 2;
         }
     }
 
-    if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
-        isDraggingVolumeSlider = false;
+    if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT) && draggingSlider != 0) {
+        draggingSlider = 0;
+        SaveSettings();
     }
 
-    if (isDraggingVolumeSlider && IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
-        float t = (mousePos.x - kVolumeSliderTrack.x) / kVolumeSliderTrack.width;
-        t = std::clamp(t, 0.0f, 1.0f);
-        masterVolume = static_cast<int>(std::round(t * 100.0f));
-        SetMasterVolume(static_cast<float>(masterVolume) / 100.0f);
+    if (draggingSlider != 0 && IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
+        const Rectangle& track = (draggingSlider == 1) ? kMusicSliderTrack : kSfxSliderTrack;
+        float t = std::clamp((mousePos.x - track.x) / track.width, 0.0f, 1.0f);
+        int value = static_cast<int>(std::round(t * 100.0f));
+        if (draggingSlider == 1) {
+            musicVolume = value;
+        } else {
+            sfxVolume = value;
+        }
+        ApplyAudioVolumes();
     }
 
     if (BackFromSettingButton.IsClicked(mousePos)) {
-        isDraggingVolumeSlider = false;
-        currentScreen = MENU;
+        draggingSlider = 0;
+        SaveSettings();
+        currentScreen = returnScreen;
     }
 }
 
@@ -741,32 +839,32 @@ void Game::DrawSetting() {
     DrawRectangleRoundedLinesEx({ 60.0f, 515.0f, 1380.0f, 245.0f }, 0.05f, 12, 1.5f, Fade(GOLD, 0.28f));
     DrawLineEx({ 750.0f, 540.0f }, { 750.0f, 735.0f }, 1.5f, Fade(WHITE, 0.16f));
 
-    // Left: Master Volume Slider (0 - 100)
-    DrawTextEx(textFont, "Master Volume", { 110.0f, 548.0f }, 32.0f, 1.5f, GOLD);
-    std::string volStr = std::to_string(masterVolume) + "%";
-    Vector2 volSize = MeasureTextEx(textFont, volStr.c_str(), 32.0f, 1.5f);
-    DrawTextEx(textFont, volStr.c_str(), { 690.0f - volSize.x, 548.0f }, 32.0f, 1.5f, RAYWHITE);
+    // Left: Music Volume & SFX Volume Sliders (0 - 100)
+    auto drawVolumeSlider = [&](const char* label, int value, float labelY, const Rectangle& track, const Rectangle& hitArea, bool activeDrag) {
+        DrawTextEx(textFont, label, { track.x, labelY }, 28.0f, 1.5f, GOLD);
+        std::string valStr = std::to_string(value) + "%";
+        Vector2 valSize = MeasureTextEx(textFont, valStr.c_str(), 28.0f, 1.5f);
+        DrawTextEx(textFont, valStr.c_str(), { track.x + track.width - valSize.x, labelY }, 28.0f, 1.5f, RAYWHITE);
 
-    float fillRatio = static_cast<float>(masterVolume) / 100.0f;
-    float fillWidth = kVolumeSliderTrack.width * fillRatio;
-    Vector2 knobPos = { kVolumeSliderTrack.x + fillWidth, kVolumeSliderTrack.y + kVolumeSliderTrack.height / 2.0f };
+        float fillWidth = track.width * (static_cast<float>(value) / 100.0f);
+        Vector2 knobPos = { track.x + fillWidth, track.y + track.height / 2.0f };
 
-    DrawRectangleRounded(kVolumeSliderTrack, 1.0f, 8, Color{ 45, 50, 62, 255 });
-    if (fillWidth > 0.0f) {
-        DrawRectangleRounded({ kVolumeSliderTrack.x, kVolumeSliderTrack.y, fillWidth, kVolumeSliderTrack.height }, 1.0f, 8, GOLD);
-    }
+        DrawRectangleRounded(track, 1.0f, 8, Color{ 45, 50, 62, 255 });
+        if (fillWidth > 0.0f) {
+            DrawRectangleRounded({ track.x, track.y, fillWidth, track.height }, 1.0f, 8, GOLD);
+        }
 
-    bool sliderHovered = CheckCollisionPointRec(mousePos, kVolumeSliderHitArea) || isDraggingVolumeSlider;
-    DrawCircleV(knobPos, sliderHovered ? 16.0f : 14.0f, WHITE);
-    DrawCircleLinesV(knobPos, sliderHovered ? 16.0f : 14.0f, GOLD);
+        bool hovered = CheckCollisionPointRec(mousePos, hitArea) || activeDrag;
+        DrawCircleV(knobPos, hovered ? 15.0f : 13.0f, WHITE);
+        DrawCircleLinesV(knobPos, hovered ? 15.0f : 13.0f, GOLD);
+    };
 
-    DrawTextEx(textFont, "0", { kVolumeSliderTrack.x, 666.0f }, 22.0f, 1.0f, LIGHTGRAY);
-    Vector2 maxSize = MeasureTextEx(textFont, "100", 22.0f, 1.0f);
-    DrawTextEx(textFont, "100", { kVolumeSliderTrack.x + kVolumeSliderTrack.width - maxSize.x, 666.0f }, 22.0f, 1.0f, LIGHTGRAY);
+    drawVolumeSlider("Music Volume", musicVolume, 546.0f, kMusicSliderTrack, kMusicSliderHitArea, draggingSlider == 1);
+    drawVolumeSlider("SFX Volume", sfxVolume, 646.0f, kSfxSliderTrack, kSfxSliderHitArea, draggingSlider == 2);
 
-    // Right: Menu Music Selector
-    Vector2 musicTitleSize = MeasureTextEx(textFont, "Menu Music", 32.0f, 1.5f);
-    DrawTextEx(textFont, "Menu Music", { 1100.0f - musicTitleSize.x / 2.0f, 548.0f }, 32.0f, 1.5f, GOLD);
+    // Right: Background Music Selector
+    Vector2 musicTitleSize = MeasureTextEx(textFont, "Background Music", 32.0f, 1.5f);
+    DrawTextEx(textFont, "Background Music", { 1100.0f - musicTitleSize.x / 2.0f, 548.0f }, 32.0f, 1.5f, GOLD);
 
     for (const auto& opt : kMenuMusicOptions) {
         bool isSelected = (selectedMenuMusic == opt.index);
@@ -907,6 +1005,12 @@ void Game::UpdateGameplay() {
     if (MainMenuButton.IsClicked(mousePos)) {
         hasPendingPointlessWarning = false;
         currentScreen = MENU;
+        return;
+    }
+    else if (GameplaySettingButton.IsClicked(mousePos)) {
+        hasPendingPointlessWarning = false;
+        returnScreen = currentScreen;
+        currentScreen = SETTING;
         return;
     }
     else if (SaveButton.IsClicked(mousePos)) {
@@ -1169,6 +1273,7 @@ void Game::DrawGameplay() {
         RedoButton.Draw();
         SaveButton.Draw();
         ResetButton.Draw();
+        GameplaySettingButton.Draw();
         MainMenuButton.Draw();
     }
 }

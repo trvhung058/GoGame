@@ -123,14 +123,20 @@ Game::Game(){
     HardButton.LoadFonts(fontPath);
     HardButton.SetText("Hard");
 
+    UltimateButton.LoadAssets(btnUnhovered300, btnHovered300);
+    UltimateButton.LoadFonts(fontPath);
+    UltimateButton.SetText("Ultimate");
+
     BackFromDiffButton.LoadAssets(btnUnhovered300, btnHovered300);
     BackFromDiffButton.LoadFonts(fontPath);
     BackFromDiffButton.SetText("Back");
 
-    EasyButton.SetPosition(startX, startY);
-    MediumButton.SetPosition(startX, startY + spacing);
-    HardButton.SetPosition(startX, startY + spacing * 2.0f);
-    BackFromDiffButton.SetPosition(startX, startY + spacing * 3.0f);
+    float diffStartY = 270.0f;
+    EasyButton.SetPosition(startX, diffStartY);
+    MediumButton.SetPosition(startX, diffStartY + spacing);
+    HardButton.SetPosition(startX, diffStartY + spacing * 2.0f);
+    UltimateButton.SetPosition(startX, diffStartY + spacing * 3.0f);
+    BackFromDiffButton.SetPosition(startX, diffStartY + spacing * 4.0f);
 
     BackFromSkinButton.LoadAssets(btnUnhovered300, btnHovered300);
     BackFromSkinButton.LoadFonts(fontPath);
@@ -346,6 +352,17 @@ void Game::UpdateSelectDifficulty() {
         hasPendingPointlessWarning = false;
         currentScreen = PVE;
     }
+    else if (UltimateButton.IsClicked(mousePos)) {
+        aiDifficulty = AIDifficulty::Ultimate;
+        createInitialState(session.currentState, selectedBoardSize);
+        initializePositionHistory(session);
+        session.undoHistory.clear();
+        session.redoHistory.clear();
+        session.mode = GameMode::PvE;
+        aiThinkTimer = 0.0f;
+        hasPendingPointlessWarning = false;
+        currentScreen = PVE;
+    }
     else if (BackFromDiffButton.IsClicked(mousePos)) {
         currentScreen = MODE;
     }
@@ -357,6 +374,7 @@ void Game::DrawSelectDifficulty() {
     EasyButton.Draw();
     MediumButton.Draw();
     HardButton.Draw();
+    UltimateButton.Draw();
     BackFromDiffButton.Draw();
 }
 
@@ -525,6 +543,8 @@ void Game::HandleAITurn() {
             aiMove = chooseMediumMove(session.currentState, Stone::White, session.positionHistory);
         } else if (aiDifficulty == AIDifficulty::Hard) {
             aiMove = chooseHardMove(session.currentState, Stone::White, session.positionHistory);
+        } else if (aiDifficulty == AIDifficulty::Ultimate) {
+            aiMove = chooseUltimateMove(session.currentState, Stone::White, session.positionHistory);
         }
     } catch (const std::exception& exception) {
         TraceLog(LOG_ERROR, "AI move selection failed: %s", exception.what());
@@ -741,6 +761,7 @@ void Game::DrawGameplay() {
         if (aiDifficulty == AIDifficulty::Easy) modeTitle += " (Easy)";
         else if (aiDifficulty == AIDifficulty::Medium) modeTitle += " (Med)";
         else if (aiDifficulty == AIDifficulty::Hard) modeTitle += " (Hard)";
+        else if (aiDifficulty == AIDifficulty::Ultimate) modeTitle += " (Ult)";
     }
     drawCenteredInPanel(modeTitle.c_str(), 125.0f, 34.0f, 2.0f, GOLD);
     DrawLineEx({panelX + 30.0f, 175.0f}, {panelX + panelW - 30.0f, 175.0f}, 1.5f, Fade(WHITE, 0.18f));

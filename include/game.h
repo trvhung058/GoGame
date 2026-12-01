@@ -9,7 +9,8 @@
 enum class AIDifficulty {
     Easy,
     Medium,
-    Hard
+    Hard,
+    Ultimate
 };
 
 class Game {
@@ -43,6 +44,7 @@ class Game {
         Button EasyButton;
         Button MediumButton;
         Button HardButton;
+        Button UltimateButton;
         Button BackFromDiffButton;
         
         Button BackFromSkinButton;

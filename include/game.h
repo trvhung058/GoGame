@@ -69,7 +69,16 @@ class Game {
         bool hasPendingPointlessWarning = false;
         Point pendingWarningCell{ 0, 0 };
         std::string loadErrorMessage;
-        double loadErrorExpireTime = 0.0; 
+        double loadErrorExpireTime = 0.0;
+
+        // Audio
+        Sound clickSound{};
+        Sound confirmationSound{};
+        std::vector<Sound> stonePlaceSounds;
+        std::vector<Music> menuMusics;
+        int selectedMenuMusic = 0; // 0: Track 1, 1: Track 2, 2: Off
+        int masterVolume = 80;     // 0 - 100
+        bool isDraggingVolumeSlider = false; 
 
         enum Scene {
             MENU,
@@ -109,6 +118,11 @@ class Game {
         void HandleAITurn();
 
         void HandleInput();
+
+        void LoadAudioAssets();
+        void UnloadAudioAssets();
+        void UpdateAudio();
+        void PlayMoveSounds(const Move& move, int prevCapturedTotal);
 
         void DrawPageTitle(const char* title);
 

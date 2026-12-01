@@ -31,6 +31,12 @@ void UI::Draw(bool blur = false) {
     if (blur) DrawRectangle(x, y, tex.width, tex.height, Fade(Color{10, 12, 16, 255}, 0.52f));
 }
 
+Sound* Button::clickSound = nullptr;
+
+void Button::SetClickSound(Sound* sound) {
+    clickSound = sound;
+}
+
 void Button::LoadAssets(const char *path, const char *path_hovered) {
     texture = LoadTexture(path);
     texture_hovered = LoadTexture(path_hovered);
@@ -66,6 +72,9 @@ std::pair<float, float> Button::GetSize() {
 
 bool Button::IsClicked(Vector2 Mouse) {
     if (IsHovered(Mouse) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+        if (clickSound != nullptr && clickSound->frameCount > 0) {
+            PlaySound(*clickSound);
+        }
         return true;
     } 
     return false;

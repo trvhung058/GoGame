@@ -12,6 +12,7 @@ int countLiberties(const SessionSnapshot& state, const std::vector<Point>& group
 std::vector<Point> findCapturedGroup(const SessionSnapshot& state, Point adjacentEnemyStone);
 bool tryPlayStone(SessionSnapshot& state, Point position);
 void createInitialState(SessionSnapshot& state, int boardSize);
+void resetSession(GameSession& session, int boardSize);
 bool tryPass(SessionSnapshot& state);
 Score calculateAreaScore(const SessionSnapshot& state, double komi);
 TerritoryMap generateTerritoryProposal(const SessionSnapshot& state);

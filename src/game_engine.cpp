@@ -4,7 +4,6 @@
 #include <vector>
 #include <stdexcept>
 #include <utility>
-#include <iostream>
 
 void createInitialState(SessionSnapshot& state, int boardSize) {
     if (boardSize <= 0) {
@@ -28,6 +27,13 @@ void initializePositionHistory(GameSession& session) {
     session.positionHistory.clear();
     session.positionHistory.push_back(session.currentState.board);
     session.currentState.positionHistorySize = 1;
+}
+
+void resetSession(GameSession& session, int boardSize) {
+    createInitialState(session.currentState, boardSize);
+    session.undoHistory.clear();
+    session.redoHistory.clear();
+    initializePositionHistory(session);
 }
 
 bool isOnBoard(std::size_t col, std::size_t row, std::size_t size) {
@@ -334,6 +340,8 @@ Score calculateAreaScore(const SessionSnapshot& state, double komi) {
 
 namespace {
 
+// AI-assisted (W8): see AI01 for the bounded attacker/defender search and AI03
+// for review-driven refinements to its limits and defensive move generation.
 enum class CaptureSearchResult {
     Captured,
     NotProven,
@@ -406,6 +414,7 @@ bool collectDefensiveMoves(
         }
     }
 
+    // AI-assisted (W8): see AI03.
     // A defender can sometimes save a group by capturing an attacking chain
     // that is in atari, even when that capture point is outside this local area.
     const Stone attackerColor = defenderColor == Stone::Black ? Stone::White : Stone::Black;
@@ -702,6 +711,8 @@ DeadStoneMap generateDeadStoneProposal(const SessionSnapshot& state) {
         enclosedGroups.push_back(index);
     }
 
+    // AI-assisted (W8): see AI02. Flood-fill the empty area around each group's
+    // liberties to decide whether it is a capture-search candidate.
     std::vector<size_t> stillEnclosedGroups;
     stillEnclosedGroups.reserve(enclosedGroups.size());
     for (size_t index : enclosedGroups) {
@@ -774,50 +785,9 @@ DeadStoneMap generateDeadStoneProposal(const SessionSnapshot& state) {
     }
     enclosedGroups = std::move(stillEnclosedGroups);
 
-    // Log larger groups as well as the groups that survived the enclosure filter.
-    // This helps distinguish "not considered enclosed" from "search did not prove capture."
-    for (size_t index = 0; index < groups.size(); ++index) {
-        const GroupInfo& group = groups[index];
-        if (group.liberties.size() < 3) {
-            continue;
-        }
-
-        const bool isEnclosedCandidate = std::find(enclosedGroups.begin(), enclosedGroups.end(), index)
-            != enclosedGroups.end();
-
-        std::cout << "\n[Dead-stone proposal] "
-                  << (group.color == Stone::Black ? "Black" : "White")
-                  << " group stones=";
-        for (const Point& stone : group.stones) {
-            std::cout << "(" << stone.col << "," << stone.row << ") ";
-        }
-
-        std::cout << "liberties=";
-        for (const Point& liberty : group.liberties) {
-            std::cout << "(" << liberty.col << "," << liberty.row << ") ";
-        }
-
-        std::cout << "secureEyes=" << group.secureEyeCount
-                  << " directCapture=" << (group.canCapture ? "yes" : "no")
-                  << " enclosure=" << (isEnclosedCandidate ? "candidate" : "filtered out")
-                  << '\n';
-    }
-
-    const auto printGroupStones = [](const GroupInfo& group) {
-        std::cout << "stones=";
-        for (const Point& stone : group.stones) {
-            std::cout << "(" << stone.col << "," << stone.row << ") ";
-        }
-    };
-
     for (size_t index : enclosedGroups) {
         const GroupInfo& group = groups[index];
         if (group.secureEyeCount >= 2) {
-            if (group.liberties.size() >= 3) {
-                std::cout << "[Dead-stone proposal] ";
-                printGroupStones(group);
-                std::cout << "decision=kept alive (at least two secure eyes)\n";
-            }
             continue;
         }
         bool canCapture = group.canCapture;
@@ -825,6 +795,7 @@ DeadStoneMap generateDeadStoneProposal(const SessionSnapshot& state) {
             SessionSnapshot searchState = state;
             searchState.phase = GamePhase::Playing;
             size_t visitedNodes = 0;
+            // AI-assisted (W8): see AI01 and AI03.
             const CaptureSearchResult result = searchCapture(
                 searchState,
                 group.stones,
@@ -835,29 +806,9 @@ DeadStoneMap generateDeadStoneProposal(const SessionSnapshot& state) {
                 visitedNodes);
 
             canCapture = result == CaptureSearchResult::Captured;
-            if (group.liberties.size() >= 3) {
-                const char* resultName =
-                    result == CaptureSearchResult::Captured ? "Captured" :
-                    result == CaptureSearchResult::NotProven ? "NotProven" :
-                    "Incomplete";
-                std::cout << "[Capture search] ";
-                printGroupStones(group);
-                std::cout << "result=" << resultName
-                          << " nodes=" << visitedNodes << '\n';
-            }
         }
         if (!canCapture) {
-            if (group.liberties.size() >= 3) {
-                std::cout << "[Dead-stone proposal] ";
-                printGroupStones(group);
-                std::cout << "decision=kept alive\n";
-            }
             continue;
-        }
-        if (group.liberties.size() >= 3) {
-            std::cout << "[Dead-stone proposal] ";
-            printGroupStones(group);
-            std::cout << "decision=marked dead\n";
         }
         for (const Point& stone : group.stones) {
             deadStoneProposal[stone.col][stone.row] = true;

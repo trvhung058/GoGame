@@ -311,6 +311,11 @@ namespace {
         jSnapshot["phase"] = gamePhaseToJson(state.phase);
         jSnapshot["blackAcceptedScore"] = state.blackAcceptedScore;
         jSnapshot["whiteAcceptedScore"] = state.whiteAcceptedScore;
+        jSnapshot["lastMove"] = {
+            { "isPass", state.lastMove.isPass },
+            { "col", state.lastMove.position.col },
+            { "row", state.lastMove.position.row }
+        };
         return jSnapshot;
     }
 
@@ -411,6 +416,22 @@ namespace {
 
         if (state.sideToMove != Stone::Black && state.sideToMove != Stone::White) {
             throw std::invalid_argument("Invalid value for sideToMove in session snapshot JSON");
+        }
+
+        if (value.contains("lastMove")) {
+            const auto& jMove = value.at("lastMove");
+            if (!jMove.is_object() ||
+                !jMove.contains("isPass") || !jMove.at("isPass").is_boolean() ||
+                !jMove.contains("col") || !jMove.contains("row")) {
+                throw std::invalid_argument("Invalid lastMove object in session snapshot JSON");
+            }
+            state.lastMove.isPass = jMove.at("isPass").get<bool>();
+            state.lastMove.position.col = positionHistorySizeFromJson(jMove.at("col"));
+            state.lastMove.position.row = positionHistorySizeFromJson(jMove.at("row"));
+            if (!state.lastMove.isPass &&
+                (state.lastMove.position.col >= boardSize || state.lastMove.position.row >= boardSize)) {
+                throw std::invalid_argument("lastMove coordinates out of board bounds in session snapshot JSON");
+            }
         }
 
         return state;
@@ -570,6 +591,9 @@ namespace {
 }
 
 bool saveGame(const std::string& filePath, const GameSession& session) {
+    if (filePath.empty()) {
+        return false;
+    }
     try {
         const json document = gameSessionToJson(session);
         std::ofstream file(filePath);
@@ -586,6 +610,9 @@ bool saveGame(const std::string& filePath, const GameSession& session) {
 }
 
 bool loadGame(const std::string& filePath, GameSession& session) {
+    if (filePath.empty()) {
+        return false;
+    }
     try {
         std::ifstream file(filePath);
         if (!file.is_open()) {

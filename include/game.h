@@ -25,6 +25,7 @@ class Game {
 
         // Menu buttons
         Button ContinueButton;
+        Button LoadButton;
         Button NewGameButton;
         Button SkinsButton;
         Button ExitButton;
@@ -55,6 +56,7 @@ class Game {
         Button RedoButton;
         Button ResignButton;
         Button SaveButton;
+        Button ResetButton;
         Button MainMenuButton;
 
         // Scoring / Dead-group review buttons
@@ -65,7 +67,8 @@ class Game {
         AIDifficulty aiDifficulty = AIDifficulty::Easy;
         float aiThinkTimer = 0.0f;
         bool hasPendingPointlessWarning = false;
-        Point pendingWarningCell{ 0, 0 }; 
+        Point pendingWarningCell{ 0, 0 };
+        std::string loadErrorMessage; 
 
         enum Scene {
             MENU,

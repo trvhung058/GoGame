@@ -28,11 +28,15 @@ set(SOURCES
     src/game_engine.cpp
     src/save_load.cpp
     src/ai.cpp
+    src/file_dialog.cpp
 )
 
 add_executable(${PROJECT_NAME} ${SOURCES})
 
 target_link_libraries(${PROJECT_NAME} PRIVATE raylib nlohmann_json::nlohmann_json)
+if(WIN32)
+    target_link_libraries(${PROJECT_NAME} PRIVATE comdlg32)
+endif()
 
 target_include_directories(${PROJECT_NAME} PRIVATE include/)
 

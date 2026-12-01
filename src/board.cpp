@@ -24,27 +24,27 @@ void Board::LoadAllAssets() {
     boardTextures.push_back(LoadTexture("assets/board/wood_800.png"));            // DarkWood = 2
 
     std::vector<Texture2D> bClassic = {
-        LoadTexture("assets/stone/b_40.png"),
-        LoadTexture("assets/stone/b_50.png"),
-        LoadTexture("assets/stone/b_70.png")
+        LoadTexture("assets/stones/b_40.png"),
+        LoadTexture("assets/stones/b_50.png"),
+        LoadTexture("assets/stones/b_70.png")
     };
     std::vector<Texture2D> wClassic = {
-        LoadTexture("assets/stone/w_40.png"),
-        LoadTexture("assets/stone/w_50.png"),
-        LoadTexture("assets/stone/w_70.png")
+        LoadTexture("assets/stones/w_40.png"),
+        LoadTexture("assets/stones/w_50.png"),
+        LoadTexture("assets/stones/w_70.png")
     };
     blackStoneTextures.push_back(bClassic);
     whiteStoneTextures.push_back(wClassic);
 
     std::vector<Texture2D> bFlat = {
-        LoadTexture("assets/stone/b_2_40.png"),
-        LoadTexture("assets/stone/b_2_50.png"),
-        LoadTexture("assets/stone/b_2_70.png")
+        LoadTexture("assets/stones/b_2_40.png"),
+        LoadTexture("assets/stones/b_2_50.png"),
+        LoadTexture("assets/stones/b_2_70.png")
     };
     std::vector<Texture2D> wFlat = {
-        LoadTexture("assets/stone/w_2_40.png"),
-        LoadTexture("assets/stone/w_2_50.png"),
-        LoadTexture("assets/stone/w_2_70.png")
+        LoadTexture("assets/stones/w_2_40.png"),
+        LoadTexture("assets/stones/w_2_50.png"),
+        LoadTexture("assets/stones/w_2_70.png")
     };
     blackStoneTextures.push_back(bFlat);
     whiteStoneTextures.push_back(wFlat);

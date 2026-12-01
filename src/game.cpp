@@ -8,6 +8,7 @@
 #include <iomanip>
 #include "save_load.h"
 #include "ai.h"
+#include "file_dialog.h"
 
 Game::Game(){
     bool hasSavedGame = loadGame("savegame.json", session);
@@ -47,6 +48,10 @@ Game::Game(){
     ContinueButton.LoadFonts(fontPath);
     ContinueButton.SetText("Continue");
 
+    LoadButton.LoadAssets(btnUnhovered300, btnHovered300);
+    LoadButton.LoadFonts(fontPath);
+    LoadButton.SetText("Load Game");
+
     NewGameButton.LoadAssets(btnUnhovered300, btnHovered300);
     NewGameButton.LoadFonts(fontPath);
     NewGameButton.SetText("New Game");
@@ -63,11 +68,14 @@ Game::Game(){
     float startX = (screenWidth - texSize.first) / 2.0f;
     float startY = 360.0f;
     float spacing = texSize.second + 15.0f;
+    float menuStartY = 345.0f;
+    float menuSpacing = texSize.second + 12.0f;
 
-    ContinueButton.SetPosition(startX, startY);
-    NewGameButton.SetPosition(startX, startY + spacing);
-    SkinsButton.SetPosition(startX, startY + spacing * 2.0f);
-    ExitButton.SetPosition(startX, startY + spacing * 3.0f);
+    ContinueButton.SetPosition(startX, menuStartY);
+    LoadButton.SetPosition(startX, menuStartY + menuSpacing);
+    NewGameButton.SetPosition(startX, menuStartY + menuSpacing * 2.0f);
+    SkinsButton.SetPosition(startX, menuStartY + menuSpacing * 3.0f);
+    ExitButton.SetPosition(startX, menuStartY + menuSpacing * 4.0f);
 
     // ----------------- Size Selection Buttons -----------------
     Size9Button.LoadAssets(btnUnhovered300, btnHovered300);
@@ -143,15 +151,20 @@ Game::Game(){
     BackFromSkinButton.SetText("Back");
     BackFromSkinButton.SetPosition((screenWidth - texSize.first) / 2.0f, 800.0f);
 
-    float col1X = 975.0f;
-    float col2X = 1205.0f;
-    float row1Y = 560.0f;
-    float row2Y = 670.0f;
-    float row3Y = 780.0f;
-
     PassButton.LoadAssets(btnUnhovered200, btnHovered200);
     PassButton.LoadFonts(fontPath);
     PassButton.SetText("Pass");
+
+    std::pair<float, float> btn200Size = PassButton.GetSize();
+    float col1X = 975.0f;
+    float col2X = 1205.0f;
+    float colCenterX = 940.0f + (500.0f - btn200Size.first) / 2.0f;
+    float row1Y = 550.0f;
+    float rowStep = btn200Size.second + 14.0f;
+    float row2Y = row1Y + rowStep;
+    float row3Y = row1Y + rowStep * 2.0f;
+    float row4Y = row1Y + rowStep * 3.0f;
+
     PassButton.SetPosition(col1X, row1Y);
 
     ResignButton.LoadAssets(btnUnhovered200, btnHovered200);
@@ -174,10 +187,15 @@ Game::Game(){
     SaveButton.SetText("Save");
     SaveButton.SetPosition(col1X, row3Y);
 
+    ResetButton.LoadAssets(btnUnhovered200, btnHovered200);
+    ResetButton.LoadFonts(fontPath);
+    ResetButton.SetText("Reset");
+    ResetButton.SetPosition(col2X, row3Y);
+
     MainMenuButton.LoadAssets(btnUnhovered200, btnHovered200);
     MainMenuButton.LoadFonts(fontPath);
     MainMenuButton.SetText("Menu");
-    MainMenuButton.SetPosition(col2X, row3Y);
+    MainMenuButton.SetPosition(colCenterX, row4Y);
 
     AcceptButton.LoadAssets(btnUnhovered200, btnHovered200);
     AcceptButton.LoadFonts(fontPath);
@@ -229,13 +247,33 @@ void Game::UpdateMenu() {
             board.SetBoardSize(selectedBoardSize);
             aiThinkTimer = 0.0f;
             hasPendingPointlessWarning = false;
+            loadErrorMessage.clear();
             currentScreen = (session.mode == GameMode::PvE) ? PVE : PVP;
+        } else {
+            loadErrorMessage = "No valid savegame.json found.";
+        }
+    }
+    else if (LoadButton.IsClicked(mousePos)) {
+        std::string filePath = openSaveFileDialog();
+        if (!filePath.empty()) {
+            if (loadGame(filePath, session)) {
+                selectedBoardSize = static_cast<int>(session.currentState.board.size());
+                board.SetBoardSize(selectedBoardSize);
+                aiThinkTimer = 0.0f;
+                hasPendingPointlessWarning = false;
+                loadErrorMessage.clear();
+                currentScreen = (session.mode == GameMode::PvE) ? PVE : PVP;
+            } else {
+                loadErrorMessage = "Failed to load selected save file!";
+            }
         }
     }
     else if (NewGameButton.IsClicked(mousePos)) {
+        loadErrorMessage.clear();
         currentScreen = SIZE;
     }
     else if (SkinsButton.IsClicked(mousePos)) {
+        loadErrorMessage.clear();
         currentScreen = SKIN;
     }
     else if (ExitButton.IsClicked(mousePos)) {
@@ -247,9 +285,16 @@ void Game::DrawMenu() {
     background.Draw(true);
     logo.Draw(false);
     ContinueButton.Draw();
+    LoadButton.Draw();
     NewGameButton.Draw();
     SkinsButton.Draw();
     ExitButton.Draw();
+
+    if (!loadErrorMessage.empty()) {
+        Vector2 msgSize = MeasureTextEx(textFont, loadErrorMessage.c_str(), 26.0f, 1.5f);
+        float msgX = std::round((GetScreenWidth() - msgSize.x) / 2.0f);
+        DrawTextEx(textFont, loadErrorMessage.c_str(), { msgX, 910.0f }, 26.0f, 1.5f, ORANGE);
+    }
 }
 
 // ======================= SELECT SIZE =======================
@@ -640,6 +685,13 @@ void Game::UpdateGameplay() {
         saveGame("savegame.json", session);
         return;
     }
+    else if (ResetButton.IsClicked(mousePos)) {
+        resetSession(session, selectedBoardSize);
+        board.SetBoardSize(selectedBoardSize);
+        aiThinkTimer = 0.0f;
+        hasPendingPointlessWarning = false;
+        return;
+    }
 
     if (session.currentState.phase != GamePhase::Playing) {
         return;
@@ -886,6 +938,7 @@ void Game::DrawGameplay() {
         UndoButton.Draw(); 
         RedoButton.Draw();
         SaveButton.Draw();
+        ResetButton.Draw();
         MainMenuButton.Draw();
     }
 }

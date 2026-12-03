@@ -27,8 +27,10 @@ class Button {
         Font font;
         Texture2D texture;
         Texture2D texture_hovered;
+        static Sound* clickSound;
 
     public:
+        static void SetClickSound(Sound* sound);
         void LoadAssets(const char *path, const char *path_hovered);
         void LoadFonts(const char *path);
         void UnloadAssets();

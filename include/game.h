@@ -1,4 +1,5 @@
 #pragma once
+#include <future>
 #include <vector>
 #include "raylib.h"
 #include "types.h"     
@@ -57,6 +58,7 @@ class Game {
         Button ResignButton;
         Button SaveButton;
         Button ResetButton;
+        Button GameplaySettingButton;
         Button MainMenuButton;
 
         // Scoring / Dead-group review buttons
@@ -66,10 +68,22 @@ class Game {
         int selectedBoardSize = 19;
         AIDifficulty aiDifficulty = AIDifficulty::Easy;
         float aiThinkTimer = 0.0f;
+        bool aiThinking = false;
+        std::future<Move> aiFuture;
         bool hasPendingPointlessWarning = false;
         Point pendingWarningCell{ 0, 0 };
         std::string loadErrorMessage;
-        double loadErrorExpireTime = 0.0; 
+        double loadErrorExpireTime = 0.0;
+
+        // Audio
+        Sound clickSound{};
+        Sound confirmationSound{};
+        std::vector<Sound> stonePlaceSounds;
+        std::vector<Music> menuMusics;
+        int selectedMenuMusic = 0; // 0: Track 1, 1: Track 2, 2: Off
+        int musicVolume = 70;      // 0 - 100
+        int sfxVolume = 85;        // 0 - 100
+        int draggingSlider = 0;    // 0: none, 1: music, 2: sfx
 
         enum Scene {
             MENU,
@@ -80,7 +94,7 @@ class Game {
             PVP,
             PVE,
             EXIT
-        } currentScreen;
+        } currentScreen, returnScreen = MENU;
 
         void UpdateMenu();
         void DrawMenu();
@@ -107,8 +121,17 @@ class Game {
         void DrawDeadGroup();
 
         void HandleAITurn();
+        void CancelPendingAI();
 
         void HandleInput();
+
+        void LoadAudioAssets();
+        void UnloadAudioAssets();
+        void ApplyAudioVolumes();
+        void UpdateAudio();
+        void PlayMoveSounds(const Move& move, int prevCapturedTotal);
+        void LoadSettings();
+        void SaveSettings() const;
 
         void DrawPageTitle(const char* title);
 

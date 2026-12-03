@@ -1,11 +1,14 @@
 #include "game.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <exception>
+#include <fstream>
 #include <limits>
 #include <string>
 #include <sstream>
 #include <iomanip>
+#include <nlohmann/json.hpp>
 #include "save_load.h"
 #include "ai.h"
 #include "file_dialog.h"
@@ -149,7 +152,7 @@ Game::Game(){
     BackFromSettingButton.LoadAssets(btnUnhovered300, btnHovered300);
     BackFromSettingButton.LoadFonts(fontPath);
     BackFromSettingButton.SetText("Back");
-    BackFromSettingButton.SetPosition((screenWidth - texSize.first) / 2.0f, 800.0f);
+    BackFromSettingButton.SetPosition((screenWidth - texSize.first) / 2.0f, 815.0f);
 
     PassButton.LoadAssets(btnUnhovered200, btnHovered200);
     PassButton.LoadFonts(fontPath);
@@ -192,10 +195,15 @@ Game::Game(){
     ResetButton.SetText("Reset");
     ResetButton.SetPosition(col2X, row3Y);
 
+    GameplaySettingButton.LoadAssets(btnUnhovered200, btnHovered200);
+    GameplaySettingButton.LoadFonts(fontPath);
+    GameplaySettingButton.SetText("Settings");
+    GameplaySettingButton.SetPosition(col1X, row4Y);
+
     MainMenuButton.LoadAssets(btnUnhovered200, btnHovered200);
     MainMenuButton.LoadFonts(fontPath);
     MainMenuButton.SetText("Menu");
-    MainMenuButton.SetPosition(colCenterX, row4Y);
+    MainMenuButton.SetPosition(col2X, row4Y);
 
     AcceptButton.LoadAssets(btnUnhovered200, btnHovered200);
     AcceptButton.LoadFonts(fontPath);
@@ -207,15 +215,194 @@ Game::Game(){
     ResumeButton.SetText("Resume");
     ResumeButton.SetPosition(col2X, row1Y);
 
+    LoadSettings();
+    LoadAudioAssets();
     currentScreen = MENU;
+    returnScreen = MENU;
 }
 
 Game::~Game() {
+    CancelPendingAI();
+    UnloadAudioAssets();
     if (titleFont.texture.id != 0) {
         UnloadFont(titleFont);
     }
     if (textFont.texture.id != 0) {
         UnloadFont(textFont);
+    }
+}
+
+void Game::LoadAudioAssets() {
+    clickSound = LoadSound("assets/sounds/click.ogg");
+    confirmationSound = LoadSound("assets/sounds/confirmation.ogg");
+
+    const char* stonePaths[] = {
+        "assets/sounds/stone_place.wav",
+        "assets/sounds/stone_place_1.wav",
+        "assets/sounds/stone_place_2.wav",
+        "assets/sounds/stone_place_3.wav",
+        "assets/sounds/stone_place_4.wav"
+    };
+    for (const char* path : stonePaths) {
+        Sound s = LoadSound(path);
+        if (s.frameCount > 0) {
+            stonePlaceSounds.push_back(s);
+        }
+    }
+
+    const char* menuPaths[] = {
+        "assets/sounds/sou_menu_1.wav",
+        "assets/sounds/sou_menu_2.mp3"
+    };
+    for (const char* path : menuPaths) {
+        Music m = LoadMusicStream(path);
+        m.looping = true;
+        menuMusics.push_back(m);
+    }
+
+    Button::SetClickSound(&clickSound);
+    ApplyAudioVolumes();
+
+    if (selectedMenuMusic >= 0 && selectedMenuMusic < static_cast<int>(menuMusics.size())) {
+        if (menuMusics[selectedMenuMusic].frameCount > 0) {
+            PlayMusicStream(menuMusics[selectedMenuMusic]);
+        }
+    }
+}
+
+void Game::ApplyAudioVolumes() {
+    float bgmVol = static_cast<float>(musicVolume) / 100.0f;
+    float sfxVol = static_cast<float>(sfxVolume) / 100.0f;
+
+    for (Music& m : menuMusics) {
+        if (m.frameCount > 0) {
+            SetMusicVolume(m, bgmVol);
+        }
+    }
+
+    if (clickSound.frameCount > 0) {
+        SetSoundVolume(clickSound, sfxVol);
+    }
+    if (confirmationSound.frameCount > 0) {
+        SetSoundVolume(confirmationSound, sfxVol);
+    }
+    for (Sound& s : stonePlaceSounds) {
+        if (s.frameCount > 0) {
+            SetSoundVolume(s, sfxVol);
+        }
+    }
+}
+
+void Game::LoadSettings() {
+    try {
+        std::ifstream file("settings.json");
+        if (!file.is_open()) return;
+
+        nlohmann::json j = nlohmann::json::object();
+        file >> j;
+
+        if (j.contains("boardSkin") && j["boardSkin"].is_number_integer()) {
+            int skin = j["boardSkin"].get<int>();
+            if (skin >= 0 && skin <= 2) {
+                board.SetBoardSkin(static_cast<BoardSkinType>(skin));
+            }
+        }
+        if (j.contains("stoneSkin") && j["stoneSkin"].is_number_integer()) {
+            int skin = j["stoneSkin"].get<int>();
+            if (skin >= 0 && skin <= 2) {
+                board.SetStoneSkin(static_cast<StoneSkinType>(skin));
+            }
+        }
+        if (j.contains("musicVolume") && j["musicVolume"].is_number_integer()) {
+            musicVolume = std::clamp(j["musicVolume"].get<int>(), 0, 100);
+        }
+        if (j.contains("sfxVolume") && j["sfxVolume"].is_number_integer()) {
+            sfxVolume = std::clamp(j["sfxVolume"].get<int>(), 0, 100);
+        }
+        if (j.contains("selectedMusic") && j["selectedMusic"].is_number_integer()) {
+            int track = j["selectedMusic"].get<int>();
+            if (track >= 0 && track <= 2) {
+                selectedMenuMusic = track;
+            }
+        }
+    } catch (...) {
+    }
+}
+
+void Game::SaveSettings() const {
+    try {
+        nlohmann::json j = {
+            { "boardSkin", static_cast<int>(board.GetBoardSkin()) },
+            { "stoneSkin", static_cast<int>(board.GetStoneSkin()) },
+            { "musicVolume", musicVolume },
+            { "sfxVolume", sfxVolume },
+            { "selectedMusic", selectedMenuMusic }
+        };
+        std::ofstream file("settings.json");
+        if (file.is_open()) {
+            file << j.dump(4);
+        }
+    } catch (...) {
+    }
+}
+
+void Game::UnloadAudioAssets() {
+    Button::SetClickSound(nullptr);
+
+    if (clickSound.frameCount > 0) {
+        UnloadSound(clickSound);
+    }
+    if (confirmationSound.frameCount > 0) {
+        UnloadSound(confirmationSound);
+    }
+    for (Sound& s : stonePlaceSounds) {
+        if (s.frameCount > 0) {
+            UnloadSound(s);
+        }
+    }
+    stonePlaceSounds.clear();
+
+    for (Music& m : menuMusics) {
+        if (m.frameCount > 0) {
+            if (IsMusicStreamPlaying(m)) {
+                StopMusicStream(m);
+            }
+            UnloadMusicStream(m);
+        }
+    }
+    menuMusics.clear();
+}
+
+void Game::UpdateAudio() {
+    bool shouldPlayBgm = (currentScreen != EXIT);
+
+    for (int i = 0; i < static_cast<int>(menuMusics.size()); ++i) {
+        if (menuMusics[i].frameCount == 0) continue;
+
+        if (shouldPlayBgm && i == selectedMenuMusic) {
+            if (!IsMusicStreamPlaying(menuMusics[i])) {
+                PlayMusicStream(menuMusics[i]);
+            }
+            UpdateMusicStream(menuMusics[i]);
+        } else {
+            if (IsMusicStreamPlaying(menuMusics[i])) {
+                StopMusicStream(menuMusics[i]);
+            }
+        }
+    }
+}
+
+void Game::PlayMoveSounds(const Move& move, int prevCapturedTotal) {
+    if (move.isPass) return;
+
+    if (!stonePlaceSounds.empty()) {
+        int idx = GetRandomValue(0, static_cast<int>(stonePlaceSounds.size()) - 1);
+        PlaySound(stonePlaceSounds[idx]);
+    }
+
+    int newCapturedTotal = session.currentState.capturedByBlack + session.currentState.capturedByWhite;
+    if (newCapturedTotal > prevCapturedTotal && confirmationSound.frameCount > 0) {
+        PlaySound(confirmationSound);
     }
 }
 
@@ -285,6 +472,7 @@ void Game::UpdateMenu() {
     else if (SettingButton.IsClicked(mousePos)) {
         loadErrorMessage.clear();
         loadErrorExpireTime = 0.0;
+        returnScreen = MENU;
         currentScreen = SETTING;
     }
     else if (ExitButton.IsClicked(mousePos)) {
@@ -464,17 +652,34 @@ struct StoneSkinOption {
     float radius;
 };
 
+struct MenuMusicOption {
+    int index;
+    const char* name;
+    Rectangle rect;
+};
+
 static constexpr BoardSkinOption kBoardSkinOptions[3] = {
-    { BoardSkinType::ClassicWood, "Classic Wood", { 85.0f, 330.0f, 170.0f, 170.0f } },
-    { BoardSkinType::Hardwood,    "Hardwood",     { 290.0f, 330.0f, 170.0f, 170.0f } },
-    { BoardSkinType::DarkWood,    "Dark Wood",    { 495.0f, 330.0f, 170.0f, 170.0f } }
+    { BoardSkinType::ClassicWood, "Classic Wood", { 120.0f, 282.0f, 140.0f, 140.0f } },
+    { BoardSkinType::Hardwood,    "Hardwood",     { 320.0f, 282.0f, 140.0f, 140.0f } },
+    { BoardSkinType::DarkWood,    "Dark Wood",    { 520.0f, 282.0f, 140.0f, 140.0f } }
 };
 
 static constexpr StoneSkinOption kStoneSkinOptions[3] = {
-    { StoneSkinType::Classic,     "Classic 3D",   { 920.0f, 415.0f }, 75.0f },
-    { StoneSkinType::FlatMinimal, "Glossy Stone", { 1125.0f, 415.0f }, 75.0f },
-    { StoneSkinType::PureSolid,   "Pure Solid",   { 1330.0f, 415.0f }, 75.0f }
+    { StoneSkinType::Classic,     "Classic 3D",   { 910.0f, 352.0f }, 65.0f },
+    { StoneSkinType::FlatMinimal, "Glossy Stone", { 1110.0f, 352.0f }, 65.0f },
+    { StoneSkinType::PureSolid,   "Pure Solid",   { 1310.0f, 352.0f }, 65.0f }
 };
+
+static constexpr MenuMusicOption kMenuMusicOptions[3] = {
+    { 0, "Track 1", { 812.5f, 612.0f, 175.0f, 58.0f } },
+    { 1, "Track 2", { 1012.5f, 612.0f, 175.0f, 58.0f } },
+    { 2, "Off",     { 1212.5f, 612.0f, 175.0f, 58.0f } }
+};
+
+static constexpr Rectangle kMusicSliderTrack = { 110.0f, 594.0f, 580.0f, 12.0f };
+static constexpr Rectangle kMusicSliderHitArea = { 96.0f, 574.0f, 608.0f, 52.0f };
+static constexpr Rectangle kSfxSliderTrack = { 110.0f, 694.0f, 580.0f, 12.0f };
+static constexpr Rectangle kSfxSliderHitArea = { 96.0f, 674.0f, 608.0f, 52.0f };
 
 void Game::UpdateSetting() {
     Vector2 mousePos = GetMousePosition();
@@ -483,6 +688,8 @@ void Game::UpdateSetting() {
         for (const auto& opt : kBoardSkinOptions) {
             if (CheckCollisionPointRec(mousePos, opt.rect)) {
                 board.SetBoardSkin(opt.type);
+                if (clickSound.frameCount > 0) PlaySound(clickSound);
+                SaveSettings();
                 break;
             }
         }
@@ -490,13 +697,49 @@ void Game::UpdateSetting() {
         for (const auto& opt : kStoneSkinOptions) {
             if (CheckCollisionPointCircle(mousePos, opt.center, opt.radius)) {
                 board.SetStoneSkin(opt.type);
+                if (clickSound.frameCount > 0) PlaySound(clickSound);
+                SaveSettings();
                 break;
             }
         }
+
+        for (const auto& opt : kMenuMusicOptions) {
+            if (CheckCollisionPointRec(mousePos, opt.rect)) {
+                selectedMenuMusic = opt.index;
+                if (clickSound.frameCount > 0) PlaySound(clickSound);
+                SaveSettings();
+                break;
+            }
+        }
+
+        if (CheckCollisionPointRec(mousePos, kMusicSliderHitArea)) {
+            draggingSlider = 1;
+        } else if (CheckCollisionPointRec(mousePos, kSfxSliderHitArea)) {
+            draggingSlider = 2;
+        }
+    }
+
+    if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT) && draggingSlider != 0) {
+        draggingSlider = 0;
+        SaveSettings();
+    }
+
+    if (draggingSlider != 0 && IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
+        const Rectangle& track = (draggingSlider == 1) ? kMusicSliderTrack : kSfxSliderTrack;
+        float t = std::clamp((mousePos.x - track.x) / track.width, 0.0f, 1.0f);
+        int value = static_cast<int>(std::round(t * 100.0f));
+        if (draggingSlider == 1) {
+            musicVolume = value;
+        } else {
+            sfxVolume = value;
+        }
+        ApplyAudioVolumes();
     }
 
     if (BackFromSettingButton.IsClicked(mousePos)) {
-        currentScreen = MENU;
+        draggingSlider = 0;
+        SaveSettings();
+        currentScreen = returnScreen;
     }
 }
 
@@ -504,17 +747,17 @@ void Game::DrawSetting() {
     background.Draw(true);
     DrawPageTitle("Settings");
 
-    DrawRectangleRounded({ 50.0f, 220.0f, 650.0f, 380.0f }, 0.05f, 12, Color{ 14, 16, 22, 165 });
-    DrawRectangleRoundedLinesEx({ 50.0f, 220.0f, 650.0f, 380.0f }, 0.05f, 12, 1.5f, Fade(GOLD, 0.25f));
+    DrawRectangleRounded({ 60.0f, 205.0f, 660.0f, 290.0f }, 0.05f, 12, Color{ 14, 16, 22, 175 });
+    DrawRectangleRoundedLinesEx({ 60.0f, 205.0f, 660.0f, 290.0f }, 0.05f, 12, 1.5f, Fade(GOLD, 0.28f));
 
-    DrawRectangleRounded({ 800.0f, 220.0f, 650.0f, 380.0f }, 0.05f, 12, Color{ 14, 16, 22, 165 });
-    DrawRectangleRoundedLinesEx({ 800.0f, 220.0f, 650.0f, 380.0f }, 0.05f, 12, 1.5f, Fade(GOLD, 0.25f));
+    DrawRectangleRounded({ 780.0f, 205.0f, 660.0f, 290.0f }, 0.05f, 12, Color{ 14, 16, 22, 175 });
+    DrawRectangleRoundedLinesEx({ 780.0f, 205.0f, 660.0f, 290.0f }, 0.05f, 12, 1.5f, Fade(GOLD, 0.28f));
 
-    Vector2 tSize1 = MeasureTextEx(textFont, "Board Skins", 40.0f, 2.0f);
-    DrawTextEx(textFont, "Board Skins", {375.0f - tSize1.x / 2.0f, 245.0f}, 40.0f, 2.0f, GOLD);
+    Vector2 tSize1 = MeasureTextEx(textFont, "Board Skins", 36.0f, 2.0f);
+    DrawTextEx(textFont, "Board Skins", {390.0f - tSize1.x / 2.0f, 224.0f}, 36.0f, 2.0f, GOLD);
 
-    Vector2 tSize2 = MeasureTextEx(textFont, "Stone Skins", 40.0f, 2.0f);
-    DrawTextEx(textFont, "Stone Skins", {1125.0f - tSize2.x / 2.0f, 245.0f}, 40.0f, 2.0f, GOLD);
+    Vector2 tSize2 = MeasureTextEx(textFont, "Stone Skins", 36.0f, 2.0f);
+    DrawTextEx(textFont, "Stone Skins", {1110.0f - tSize2.x / 2.0f, 224.0f}, 36.0f, 2.0f, GOLD);
 
     Vector2 mousePos = GetMousePosition();
 
@@ -538,16 +781,16 @@ void Game::DrawSetting() {
         }
 
         if (isSelected) {
-            DrawRectangleLinesEx({ r.x - 6.0f, r.y - 6.0f, r.width + 12.0f, r.height + 12.0f }, 4.0f, GREEN);
-            DrawRectangleLinesEx({ r.x - 1.0f, r.y - 1.0f, r.width + 2.0f, r.height + 2.0f }, 2.0f, WHITE);
+            DrawRectangleLinesEx({ r.x - 5.0f, r.y - 5.0f, r.width + 10.0f, r.height + 10.0f }, 3.5f, GREEN);
+            DrawRectangleLinesEx({ r.x - 1.0f, r.y - 1.0f, r.width + 2.0f, r.height + 2.0f }, 1.5f, WHITE);
         } else if (isHovered) {
             DrawRectangleLinesEx({ r.x - 4.0f, r.y - 4.0f, r.width + 8.0f, r.height + 8.0f }, 3.0f, Fade(YELLOW, 0.7f));
         } else {
             DrawRectangleLinesEx(r, 2.0f, Fade(WHITE, 0.3f));
         }
 
-        Vector2 nameSize = MeasureTextEx(textFont, opt.name, 26.0f, 2.0f);
-        DrawTextEx(textFont, opt.name, { r.x + (r.width - nameSize.x) / 2.0f, 525.0f }, 26.0f, 2.0f, isSelected ? GREEN : RAYWHITE);
+        Vector2 nameSize = MeasureTextEx(textFont, opt.name, 24.0f, 1.5f);
+        DrawTextEx(textFont, opt.name, { r.x + (r.width - nameSize.x) / 2.0f, 444.0f }, 24.0f, 1.5f, isSelected ? GREEN : RAYWHITE);
     }
 
     for (const auto& opt : kStoneSkinOptions) {
@@ -559,46 +802,139 @@ void Game::DrawSetting() {
         DrawCircleV(c, radius, Fade(BLACK, 0.4f));
 
         if (opt.type == StoneSkinType::PureSolid) {
-            DrawCircleV({ c.x - 24.0f, c.y }, 34.0f, Color{15, 15, 15, 255});
-            DrawCircleLinesV({ c.x - 24.0f, c.y }, 34.0f, Color{70, 70, 70, 255});
+            DrawCircleV({ c.x - 21.0f, c.y }, 29.0f, Color{15, 15, 15, 255});
+            DrawCircleLinesV({ c.x - 21.0f, c.y }, 29.0f, Color{70, 70, 70, 255});
 
-            DrawCircleV({ c.x + 24.0f, c.y }, 34.0f, Color{245, 245, 245, 255});
-            DrawCircleLinesV({ c.x + 24.0f, c.y }, 34.0f, Color{180, 180, 180, 255});
+            DrawCircleV({ c.x + 21.0f, c.y }, 29.0f, Color{245, 245, 245, 255});
+            DrawCircleLinesV({ c.x + 21.0f, c.y }, 29.0f, Color{180, 180, 180, 255});
         } else {
             Texture2D bTex = board.GetBlackStoneTexture(opt.type, 9);
             Texture2D wTex = board.GetWhiteStoneTexture(opt.type, 9);
 
             if (bTex.id != 0) {
-                DrawTexturePro(bTex, { 0, 0, (float)bTex.width, (float)bTex.height }, { c.x - 56.0f, c.y - 34.0f, 68.0f, 68.0f }, {0, 0}, 0.0f, WHITE);
+                DrawTexturePro(bTex, { 0, 0, (float)bTex.width, (float)bTex.height }, { c.x - 49.0f, c.y - 29.0f, 58.0f, 58.0f }, {0, 0}, 0.0f, WHITE);
             }
             if (wTex.id != 0) {
-                DrawTexturePro(wTex, { 0, 0, (float)wTex.width, (float)wTex.height }, { c.x - 12.0f, c.y - 34.0f, 68.0f, 68.0f }, {0, 0}, 0.0f, WHITE);
+                DrawTexturePro(wTex, { 0, 0, (float)wTex.width, (float)wTex.height }, { c.x - 9.0f, c.y - 29.0f, 58.0f, 58.0f }, {0, 0}, 0.0f, WHITE);
             }
         }
 
         if (isSelected) {
+            DrawCircleLinesV(c, radius + 6.0f, GREEN);
             DrawCircleLinesV(c, radius + 7.0f, GREEN);
             DrawCircleLinesV(c, radius + 8.0f, GREEN);
-            DrawCircleLinesV(c, radius + 9.0f, GREEN);
             DrawCircleLinesV(c, radius, WHITE);
         } else if (isHovered) {
+            DrawCircleLinesV(c, radius + 4.0f, Fade(YELLOW, 0.7f));
             DrawCircleLinesV(c, radius + 5.0f, Fade(YELLOW, 0.7f));
-            DrawCircleLinesV(c, radius + 6.0f, Fade(YELLOW, 0.7f));
         } else {
             DrawCircleLinesV(c, radius, Fade(WHITE, 0.3f));
         }
 
-        Vector2 nameSize = MeasureTextEx(textFont, opt.name, 26.0f, 2.0f);
-        DrawTextEx(textFont, opt.name, { c.x - nameSize.x / 2.0f, 525.0f }, 26.0f, 2.0f, isSelected ? GREEN : RAYWHITE);
+        Vector2 nameSize = MeasureTextEx(textFont, opt.name, 24.0f, 1.5f);
+        DrawTextEx(textFont, opt.name, { c.x - nameSize.x / 2.0f, 444.0f }, 24.0f, 1.5f, isSelected ? GREEN : RAYWHITE);
+    }
+
+    // Bottom row: Audio & Music card
+    DrawRectangleRounded({ 60.0f, 515.0f, 1380.0f, 245.0f }, 0.05f, 12, Color{ 14, 16, 22, 175 });
+    DrawRectangleRoundedLinesEx({ 60.0f, 515.0f, 1380.0f, 245.0f }, 0.05f, 12, 1.5f, Fade(GOLD, 0.28f));
+    DrawLineEx({ 750.0f, 540.0f }, { 750.0f, 735.0f }, 1.5f, Fade(WHITE, 0.16f));
+
+    // Left: Music Volume & SFX Volume Sliders (0 - 100)
+    auto drawVolumeSlider = [&](const char* label, int value, float labelY, const Rectangle& track, const Rectangle& hitArea, bool activeDrag) {
+        DrawTextEx(textFont, label, { track.x, labelY }, 28.0f, 1.5f, GOLD);
+        std::string valStr = std::to_string(value) + "%";
+        Vector2 valSize = MeasureTextEx(textFont, valStr.c_str(), 28.0f, 1.5f);
+        DrawTextEx(textFont, valStr.c_str(), { track.x + track.width - valSize.x, labelY }, 28.0f, 1.5f, RAYWHITE);
+
+        float fillWidth = track.width * (static_cast<float>(value) / 100.0f);
+        Vector2 knobPos = { track.x + fillWidth, track.y + track.height / 2.0f };
+
+        DrawRectangleRounded(track, 1.0f, 8, Color{ 45, 50, 62, 255 });
+        if (fillWidth > 0.0f) {
+            DrawRectangleRounded({ track.x, track.y, fillWidth, track.height }, 1.0f, 8, GOLD);
+        }
+
+        bool hovered = CheckCollisionPointRec(mousePos, hitArea) || activeDrag;
+        DrawCircleV(knobPos, hovered ? 15.0f : 13.0f, WHITE);
+        DrawCircleLinesV(knobPos, hovered ? 15.0f : 13.0f, GOLD);
+    };
+
+    drawVolumeSlider("Music Volume", musicVolume, 546.0f, kMusicSliderTrack, kMusicSliderHitArea, draggingSlider == 1);
+    drawVolumeSlider("SFX Volume", sfxVolume, 646.0f, kSfxSliderTrack, kSfxSliderHitArea, draggingSlider == 2);
+
+    // Right: Background Music Selector
+    Vector2 musicTitleSize = MeasureTextEx(textFont, "Background Music", 32.0f, 1.5f);
+    DrawTextEx(textFont, "Background Music", { 1100.0f - musicTitleSize.x / 2.0f, 548.0f }, 32.0f, 1.5f, GOLD);
+
+    for (const auto& opt : kMenuMusicOptions) {
+        bool isSelected = (selectedMenuMusic == opt.index);
+        bool isHovered = CheckCollisionPointRec(mousePos, opt.rect);
+
+        Color fillCol = isSelected ? Fade(GREEN, 0.22f) : (isHovered ? Fade(WHITE, 0.12f) : Color{ 28, 32, 42, 220 });
+        Color borderCol = isSelected ? GREEN : (isHovered ? Fade(YELLOW, 0.8f) : Fade(WHITE, 0.3f));
+
+        DrawRectangleRounded(opt.rect, 0.25f, 10, fillCol);
+        DrawRectangleRoundedLinesEx(opt.rect, 0.25f, 10, isSelected ? 2.5f : 1.5f, borderCol);
+
+        Vector2 labelSize = MeasureTextEx(textFont, opt.name, 26.0f, 1.5f);
+        DrawTextEx(
+            textFont,
+            opt.name,
+            { std::round(opt.rect.x + (opt.rect.width - labelSize.x) / 2.0f),
+              std::round(opt.rect.y + (opt.rect.height - labelSize.y) / 2.0f) },
+            26.0f,
+            1.5f,
+            isSelected ? GREEN : RAYWHITE
+        );
     }
 
     BackFromSettingButton.Draw();
 }
 
 // ======================= AI TURN HANDLER =======================
+void Game::CancelPendingAI() {
+    if (aiFuture.valid()) {
+        aiFuture.wait();
+        try {
+            aiFuture.get();
+        } catch (...) {
+        }
+    }
+    aiThinking = false;
+    aiThinkTimer = 0.0f;
+}
+
 void Game::HandleAITurn() {
     if (session.currentState.phase != GamePhase::Playing) return;
     if (session.currentState.sideToMove != Stone::White) return;
+
+    if (aiThinking) {
+        if (!aiFuture.valid()) {
+            aiThinking = false;
+            return;
+        }
+        if (aiFuture.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) {
+            return;
+        }
+
+        Move aiMove{ true, {0, 0} };
+        try {
+            aiMove = aiFuture.get();
+        } catch (const std::exception& exception) {
+            TraceLog(LOG_ERROR, "AI move selection failed: %s", exception.what());
+        } catch (...) {
+            TraceLog(LOG_ERROR, "AI move selection failed with an unknown exception.");
+        }
+
+        aiThinking = false;
+        aiThinkTimer = 0.0f;
+        int prevCapturedTotal = session.currentState.capturedByBlack + session.currentState.capturedByWhite;
+        if (tryPlayMove(session, aiMove)) {
+            PlayMoveSounds(aiMove, prevCapturedTotal);
+        }
+        return;
+    }
 
     aiThinkTimer += GetFrameTime();
     if (aiThinkTimer < 0.4f) {
@@ -606,27 +942,24 @@ void Game::HandleAITurn() {
     }
 
     aiThinkTimer = 0.0f;
-    Move aiMove;
+    aiThinking = true;
 
-    try {
-        if (aiDifficulty == AIDifficulty::Easy) {
-            aiMove = chooseEasyMove(session.currentState, session.positionHistory);
-        } else if (aiDifficulty == AIDifficulty::Medium) {
-            aiMove = chooseMediumMove(session.currentState, Stone::White, session.positionHistory);
-        } else if (aiDifficulty == AIDifficulty::Hard) {
-            aiMove = chooseHardMove(session.currentState, Stone::White, session.positionHistory);
-        } else if (aiDifficulty == AIDifficulty::Ultimate) {
-            aiMove = chooseUltimateMove(session.currentState, Stone::White, session.positionHistory);
+    SessionSnapshot stateCopy = session.currentState;
+    PositionHistory historyCopy = session.positionHistory;
+    AIDifficulty difficulty = aiDifficulty;
+
+    aiFuture = std::async(std::launch::async, [stateCopy, historyCopy, difficulty]() -> Move {
+        if (difficulty == AIDifficulty::Easy) {
+            return chooseEasyMove(stateCopy, historyCopy);
+        } else if (difficulty == AIDifficulty::Medium) {
+            return chooseMediumMove(stateCopy, Stone::White, historyCopy);
+        } else if (difficulty == AIDifficulty::Hard) {
+            return chooseHardMove(stateCopy, Stone::White, historyCopy);
+        } else if (difficulty == AIDifficulty::Ultimate) {
+            return chooseUltimateMove(stateCopy, Stone::White, historyCopy);
         }
-    } catch (const std::exception& exception) {
-        TraceLog(LOG_ERROR, "AI move selection failed: %s", exception.what());
-        aiMove = { true, {0, 0} };
-    } catch (...) {
-        TraceLog(LOG_ERROR, "AI move selection failed with an unknown exception.");
-        aiMove = { true, {0, 0} };
-    }
-
-    tryPlayMove(session, aiMove);
+        return Move{ true, {0, 0} };
+    });
 }
 
 void Game::UpdateTerritoty() {
@@ -704,8 +1037,16 @@ void Game::UpdateGameplay() {
     }
 
     if (MainMenuButton.IsClicked(mousePos)) {
+        CancelPendingAI();
         hasPendingPointlessWarning = false;
         currentScreen = MENU;
+        return;
+    }
+    else if (GameplaySettingButton.IsClicked(mousePos)) {
+        CancelPendingAI();
+        hasPendingPointlessWarning = false;
+        returnScreen = currentScreen;
+        currentScreen = SETTING;
         return;
     }
     else if (SaveButton.IsClicked(mousePos)) {
@@ -713,9 +1054,9 @@ void Game::UpdateGameplay() {
         return;
     }
     else if (ResetButton.IsClicked(mousePos)) {
+        CancelPendingAI();
         resetSession(session, selectedBoardSize);
         board.SetBoardSize(selectedBoardSize);
-        aiThinkTimer = 0.0f;
         hasPendingPointlessWarning = false;
         return;
     }
@@ -777,8 +1118,10 @@ void Game::UpdateGameplay() {
 
         hasPendingPointlessWarning = false;
         Move currentMove{ false, cell };
+        int prevCapturedTotal = session.currentState.capturedByBlack + session.currentState.capturedByWhite;
         if (tryPlayMove(session, currentMove)) {
             aiThinkTimer = 0.0f;
+            PlayMoveSounds(currentMove, prevCapturedTotal);
         }
     }
 }
@@ -966,6 +1309,7 @@ void Game::DrawGameplay() {
         RedoButton.Draw();
         SaveButton.Draw();
         ResetButton.Draw();
+        GameplaySettingButton.Draw();
         MainMenuButton.Draw();
     }
 }
@@ -1002,6 +1346,7 @@ void Game::Draw(){
 }
 
 void Game::Update(){
+    UpdateAudio();
     switch (currentScreen)
     {
     case MENU:

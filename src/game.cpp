@@ -235,6 +235,7 @@ Game::~Game() {
 void Game::LoadAudioAssets() {
     clickSound = LoadSound("assets/sounds/click.ogg");
     confirmationSound = LoadSound("assets/sounds/confirmation.ogg");
+    endgameSound = LoadSound("assets/sounds/sou_endgame.wav");
 
     const char* stonePaths[] = {
         "assets/sounds/stone_place.wav",
@@ -285,6 +286,9 @@ void Game::ApplyAudioVolumes() {
     }
     if (confirmationSound.frameCount > 0) {
         SetSoundVolume(confirmationSound, sfxVol);
+    }
+    if (endgameSound.frameCount > 0) {
+        SetSoundVolume(endgameSound, sfxVol);
     }
     for (Sound& s : stonePlaceSounds) {
         if (s.frameCount > 0) {
@@ -355,6 +359,9 @@ void Game::UnloadAudioAssets() {
     if (confirmationSound.frameCount > 0) {
         UnloadSound(confirmationSound);
     }
+    if (endgameSound.frameCount > 0) {
+        UnloadSound(endgameSound);
+    }
     for (Sound& s : stonePlaceSounds) {
         if (s.frameCount > 0) {
             UnloadSound(s);
@@ -374,7 +381,7 @@ void Game::UnloadAudioAssets() {
 }
 
 void Game::UpdateAudio() {
-    bool shouldPlayBgm = (currentScreen != EXIT);
+    bool shouldPlayBgm = (currentScreen != EXIT) && !bgmPausedForEndgame;
 
     for (int i = 0; i < static_cast<int>(menuMusics.size()); ++i) {
         if (menuMusics[i].frameCount == 0) continue;
@@ -1027,6 +1034,10 @@ void Game::UpdateGameplay() {
     if (session.currentState.phase == GamePhase::Scoring) {
         if (AcceptButton.IsClicked(mousePos)) {
             reviewScore(session.currentState, session.currentState.sideToMove, true);
+            bgmPausedForEndgame = true;
+            if (endgameSound.frameCount > 0) {
+                PlaySound(endgameSound);
+            }
         }
         else if (ResumeButton.IsClicked(mousePos)) {
             reviewScore(session.currentState, session.currentState.sideToMove, false);
@@ -1039,6 +1050,10 @@ void Game::UpdateGameplay() {
     if (MainMenuButton.IsClicked(mousePos)) {
         CancelPendingAI();
         hasPendingPointlessWarning = false;
+        bgmPausedForEndgame = false;
+        if (endgameSound.frameCount > 0 && IsSoundPlaying(endgameSound)) {
+            StopSound(endgameSound);
+        }
         currentScreen = MENU;
         return;
     }
@@ -1058,6 +1073,10 @@ void Game::UpdateGameplay() {
         resetSession(session, selectedBoardSize);
         board.SetBoardSize(selectedBoardSize);
         hasPendingPointlessWarning = false;
+        bgmPausedForEndgame = false;
+        if (endgameSound.frameCount > 0 && IsSoundPlaying(endgameSound)) {
+            StopSound(endgameSound);
+        }
         return;
     }
 

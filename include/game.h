@@ -78,12 +78,14 @@ class Game {
         // Audio
         Sound clickSound{};
         Sound confirmationSound{};
+        Sound endgameSound{};
         std::vector<Sound> stonePlaceSounds;
         std::vector<Music> menuMusics;
         int selectedMenuMusic = 0; // 0: Track 1, 1: Track 2, 2: Off
         int musicVolume = 70;      // 0 - 100
         int sfxVolume = 85;        // 0 - 100
         int draggingSlider = 0;    // 0: none, 1: music, 2: sfx
+        bool bgmPausedForEndgame = false;
 
         enum Scene {
             MENU,

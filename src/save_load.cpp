@@ -123,6 +123,38 @@ namespace {
         }
     }
 
+    json aiDifficultyToJson(AIDifficulty difficulty) {
+        switch (difficulty) {
+            case AIDifficulty::Easy:
+                return "Easy";
+            case AIDifficulty::Medium:
+                return "Medium";
+            case AIDifficulty::Hard:
+                return "Hard";
+            case AIDifficulty::Ultimate:
+                return "Ultimate";
+        }
+        throw std::invalid_argument("Invalid AI difficulty value");
+    }
+
+    AIDifficulty aiDifficultyFromJson(const json& value) {
+        if (!value.is_string()) {
+            throw std::invalid_argument("Expected a string for AI difficulty value in JSON");
+        }
+        std::string difficultyStr = value.get<std::string>();
+        if (difficultyStr == "Easy") {
+            return AIDifficulty::Easy;
+        } else if (difficultyStr == "Medium") {
+            return AIDifficulty::Medium;
+        } else if (difficultyStr == "Hard") {
+            return AIDifficulty::Hard;
+        } else if (difficultyStr == "Ultimate") {
+            return AIDifficulty::Ultimate;
+        } else {
+            throw std::invalid_argument("Invalid AI difficulty value in JSON");
+        }
+    }
+
     json deadStoneMapToJson(const DeadStoneMap& deadStones) {
         if (deadStones.empty()) {
             throw std::invalid_argument("Dead stone map is empty");
@@ -483,6 +515,7 @@ namespace {
         json jSession = json::object();
         jSession["formatVersion"] = 4;
         jSession["gameMode"] = gameModeToJson(session.mode);
+        jSession["aiDifficulty"] = aiDifficultyToJson(session.aiDifficulty);
         jSession["currentState"] = sessionSnapshotToJson(session.currentState);
         jSession["positionHistory"] = positionHistoryToJson(session.positionHistory);
         jSession["undoHistory"] = json::array();
@@ -528,11 +561,17 @@ namespace {
             mode = gameModeFromJson(value.at("gameMode"));
         }
 
+        AIDifficulty aiDifficulty = AIDifficulty::Easy;
+        if (value.contains("aiDifficulty")) {
+            aiDifficulty = aiDifficultyFromJson(value.at("aiDifficulty"));
+        }
+
         if (!value.contains("currentState")) {
             throw std::invalid_argument("Missing 'currentState' field in game session JSON");
         }
         GameSession result{};
         result.mode = mode;
+        result.aiDifficulty = aiDifficulty;
         result.currentState = sessionSnapshotFromJson(value.at("currentState"), formatVersion);
         if (result.currentState.phase != GamePhase::Playing &&
             result.currentState.phase != GamePhase::Scoring &&

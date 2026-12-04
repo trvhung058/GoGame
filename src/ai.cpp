@@ -14,6 +14,10 @@
 #include <tuple>
 #include <unordered_set>
 
+bool isCancelled(const std::atomic<bool>* cancelRequested) {
+    return cancelRequested != nullptr && cancelRequested->load(std::memory_order_relaxed);
+}
+
 Move chooseEasyMove(const SessionSnapshot& state, const PositionHistory& positionHistory) {
     if (state.positionHistorySize == 0 ||
         state.positionHistorySize > positionHistory.size()) {
@@ -137,7 +141,7 @@ namespace {
         return std::find(positionHistory.begin(), positionHistory.end(), board) != positionHistory.end();
     }
 
-    std::vector<Move> generateCandidateMoves(const SessionSnapshot& state, Stone aiColor, bool maximizingPlayer, const PositionHistory& positionHistory, const std::chrono::steady_clock::time_point* deadline = nullptr, bool* timeOut = nullptr) {
+    std::vector<Move> generateCandidateMoves(const SessionSnapshot& state, Stone aiColor, bool maximizingPlayer, const PositionHistory& positionHistory, const std::chrono::steady_clock::time_point* deadline = nullptr, bool* timeOut = nullptr, const std::atomic<bool>* cancelRequested = nullptr) {
         if (aiColor != Stone::Black && aiColor != Stone::White) {
             throw std::invalid_argument("AI color must be either Black or White.");
         }
@@ -194,7 +198,8 @@ namespace {
                         }
                     }
                 }
-                if (deadline && std::chrono::steady_clock::now() >= *deadline) {
+                if ((deadline && std::chrono::steady_clock::now() >= *deadline) ||
+                    isCancelled(cancelRequested)) {
                     if (timeOut) {
                         *timeOut = true;
                     }
@@ -345,6 +350,7 @@ namespace {
                     continue;
                 }
                 branchHistory.push_back(nextState.board);
+                nextState.positionHistorySize = branchHistory.size();
                 foundChild = true;
             }
             int score = minimaxScore(nextState, depth - 1, !maximizingPlayer, aiColor, branchHistory);
@@ -357,15 +363,15 @@ namespace {
         return foundChild ? bestScore : evaluatePosition(state, aiColor);
     }
 
-    int alphaBetaScore(const SessionSnapshot& state, int depth, bool maximizingPlayer, Stone aiColor, int alpha, int beta, std::chrono::steady_clock::time_point deadline, bool& timedOut, const PositionHistory& positionHistory) {
-        if (std::chrono::steady_clock::now() >= deadline) {
+    int alphaBetaScore(const SessionSnapshot& state, int depth, bool maximizingPlayer, Stone aiColor, int alpha, int beta, std::chrono::steady_clock::time_point deadline, bool& timedOut, const PositionHistory& positionHistory, const std::atomic<bool>* cancelRequested) {
+        if (std::chrono::steady_clock::now() >= deadline || isCancelled(cancelRequested)) {
             timedOut = true;
             return evaluatePosition(state, aiColor);
         }
         if (depth <= 0 || state.phase != GamePhase::Playing) {
             return evaluatePosition(state, aiColor);
         }
-        std::vector<Move> candidateMoves = generateCandidateMoves(state, aiColor, maximizingPlayer, positionHistory, &deadline, &timedOut);
+        std::vector<Move> candidateMoves = generateCandidateMoves(state, aiColor, maximizingPlayer, positionHistory, &deadline, &timedOut, cancelRequested);
         if (timedOut || candidateMoves.empty()) {
             return evaluatePosition(state, aiColor);
         }
@@ -388,9 +394,10 @@ namespace {
                     continue;
                 }
                 branchHistory.push_back(nextState.board);
+                nextState.positionHistorySize = branchHistory.size();
                 foundChild = true;
             }
-            int score = alphaBetaScore(nextState, depth - 1, !maximizingPlayer, aiColor, alpha, beta, deadline, timedOut, branchHistory);
+            int score = alphaBetaScore(nextState, depth - 1, !maximizingPlayer, aiColor, alpha, beta, deadline, timedOut, branchHistory, cancelRequested);
             if (timedOut) {
                 return evaluatePosition(state, aiColor);
             }
@@ -434,6 +441,7 @@ Move chooseMediumMove(const SessionSnapshot& state, Stone aiColor, const Positio
                 continue; // Skip this move if it's not legal
             }
             branchHistory.push_back(nextState.board);
+            nextState.positionHistorySize = branchHistory.size();
         }
         int score = minimaxScore(nextState, 1, false, aiColor, branchHistory);
         if (!foundChild || score > bestScore) {
@@ -448,7 +456,7 @@ Move chooseMediumMove(const SessionSnapshot& state, Stone aiColor, const Positio
     return bestMove;
 }
 
-Move chooseHardMove(const SessionSnapshot& state, Stone aiColor, const PositionHistory& positionHistory) {
+Move chooseHardMove(const SessionSnapshot& state, Stone aiColor, const PositionHistory& positionHistory, const std::atomic<bool>* cancelRequested) {
     if (state.positionHistorySize == 0 ||
         state.positionHistorySize > positionHistory.size()) {
         throw std::invalid_argument("Invalid position history.");
@@ -456,13 +464,20 @@ Move chooseHardMove(const SessionSnapshot& state, Stone aiColor, const PositionH
     PositionHistory truncatedPositionHistory(positionHistory.begin(), positionHistory.begin() + state.positionHistorySize);
     auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1000); // 1 second time limit
     bool timedOut = false;
-    std::vector<Move> candidateMoves = generateCandidateMoves(state, aiColor, true, truncatedPositionHistory, &deadline, &timedOut);
+    std::vector<Move> candidateMoves = generateCandidateMoves(state, aiColor, true, truncatedPositionHistory, &deadline, &timedOut, cancelRequested);
     if (candidateMoves.empty()) {
         throw std::runtime_error("No legal moves available for the AI.");
     }
+    if (candidateMoves.size() == 1) {
+        return candidateMoves[0];
+    }
 
     Move bestMove = candidateMoves[0];
-    for (int depth = 1; std::chrono::steady_clock::now() < deadline; ++depth) {
+    constexpr int kMaxHardDepth = 3;
+    for (int depth = 1;
+         depth <= kMaxHardDepth && std::chrono::steady_clock::now() < deadline &&
+             !isCancelled(cancelRequested);
+         ++depth) {
         timedOut = false;
         bool foundChild = false;
         int bestScore = std::numeric_limits<int>::lowest();
@@ -482,9 +497,11 @@ Move chooseHardMove(const SessionSnapshot& state, Stone aiColor, const PositionH
                     continue; // Skip this move if it's not legal
                 }
                 branchHistory.push_back(nextState.board);
+                nextState.positionHistorySize = branchHistory.size();
             }
-            int score = alphaBetaScore(nextState, depth - 1, false, aiColor, alpha, beta, deadline, timedOut, branchHistory);
-            if (timedOut || std::chrono::steady_clock::now() >= deadline) {
+            int score = alphaBetaScore(nextState, depth - 1, false, aiColor, alpha, beta, deadline, timedOut, branchHistory, cancelRequested);
+            if (timedOut || std::chrono::steady_clock::now() >= deadline ||
+                isCancelled(cancelRequested)) {
                 timedOut = true;
                 break;
             }
@@ -496,7 +513,9 @@ Move chooseHardMove(const SessionSnapshot& state, Stone aiColor, const PositionH
             foundChild = true;
         }
 
-        if (timedOut || std::chrono::steady_clock::now() >= deadline) {
+        if (timedOut || std::chrono::steady_clock::now() >= deadline ||
+            isCancelled(cancelRequested)) {
+            timedOut = true;
             break;
         }
         if (!foundChild) {
@@ -1354,7 +1373,8 @@ struct RootMoveStats {
 // Runs one independent MCTS + RAVE tree on a worker thread and returns its
 // root child visit/win counts.
 std::vector<RootMoveStats> runMctsWorker(const FastBoard& root, const std::vector<ScoredMove>& rootMoves,
-                                         Clock::time_point deadline, std::uint32_t seed) {
+                                         Clock::time_point deadline, std::uint32_t seed,
+                                         const std::atomic<bool>* cancelRequested) {
     Rng rng(seed);
     std::vector<ScoredMove> reversedMoves(rootMoves.rbegin(), rootMoves.rend());
 
@@ -1365,7 +1385,7 @@ std::vector<RootMoveStats> runMctsWorker(const FastBoard& root, const std::vecto
     rootNode.untriedMoves = std::move(reversedMoves);
     tree.push_back(std::move(rootNode));
 
-    do {
+    while (Clock::now() < deadline && !isCancelled(cancelRequested)) {
         FastBoard board = root;
         int node = 0;
         const int amafStamp = newAmafStamp();
@@ -1430,7 +1450,7 @@ std::vector<RootMoveStats> runMctsWorker(const FastBoard& root, const std::vecto
                 }
             }
         }
-    } while (Clock::now() < deadline);
+    }
 
     std::vector<RootMoveStats> stats;
     stats.reserve(tree[0].children.size());
@@ -1442,7 +1462,7 @@ std::vector<RootMoveStats> runMctsWorker(const FastBoard& root, const std::vecto
 
 } // namespace ultimate_ai
 
-Move chooseUltimateMove(const SessionSnapshot& state, Stone aiColor, const PositionHistory& positionHistory) {
+Move chooseUltimateMove(const SessionSnapshot& state, Stone aiColor, const PositionHistory& positionHistory, const std::atomic<bool>* cancelRequested) {
     using namespace ultimate_ai;
 
     if (state.positionHistorySize == 0 || state.positionHistorySize > positionHistory.size()) {
@@ -1482,11 +1502,11 @@ Move chooseUltimateMove(const SessionSnapshot& state, Stone aiColor, const Posit
 
     for (unsigned int t = 1; t < threadCount; ++t) {
         const std::uint32_t seed = baseSeed ^ (t * 0x9E3779B9u + 0x12345u);
-        workers.emplace_back([&, t, seed]() {
-            allResults[t] = runMctsWorker(root, rootMoves, deadline, seed);
+        workers.emplace_back([&, t, seed, cancelRequested]() {
+            allResults[t] = runMctsWorker(root, rootMoves, deadline, seed, cancelRequested);
         });
     }
-    allResults[0] = runMctsWorker(root, rootMoves, deadline, baseSeed ^ 0x54321u);
+    allResults[0] = runMctsWorker(root, rootMoves, deadline, baseSeed ^ 0x54321u, cancelRequested);
 
     for (std::thread& worker : workers) {
         worker.join();

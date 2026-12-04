@@ -63,6 +63,7 @@ class Game {
         AIDifficulty aiDifficulty = AIDifficulty::Easy;
         float aiThinkTimer = 0.0f;
         bool aiThinking = false;
+        bool hasActiveSession = false;
         std::future<Move> aiFuture;
         std::atomic<bool> aiCancelRequested{ false };
         bool hasPendingPointlessWarning = false;

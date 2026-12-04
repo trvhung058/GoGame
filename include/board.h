@@ -26,6 +26,7 @@ class Board {
         std::vector<Texture2D> boardTextures;
         std::vector<std::vector<Texture2D>> blackStoneTextures;
         std::vector<std::vector<Texture2D>> whiteStoneTextures;
+        Font coordFont{};
         bool isLoaded = false; 
 
         BoardSkinType currentBoardSkin = BoardSkinType::ClassicWood;

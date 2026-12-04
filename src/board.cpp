@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath> 
 #include <limits>
+#include <string>
 
 Board::Board() {
     x = 80;
@@ -50,10 +51,19 @@ void Board::LoadAllAssets() {
     whiteStoneTextures.push_back(wFlat);
 
     isLoaded = true;
+    coordFont = LoadFontEx("assets/Font/NotoSerif-Bold.ttf", 48, 0, 0);
+    if (coordFont.texture.id != 0) {
+        SetTextureFilter(coordFont.texture, TEXTURE_FILTER_BILINEAR);
+    }
 }
 
 void Board::UnloadAssets() {
     if (!isLoaded) return;
+
+    if (coordFont.texture.id != 0) {
+        UnloadFont(coordFont);
+        coordFont = {};
+    }
 
     for (auto& tex : boardTextures) {
         if (tex.id != 0) UnloadTexture(tex);
@@ -121,27 +131,86 @@ void Board::Draw(int sz) {
     Texture2D texBoard = GetBoardTexture(currentBoardSkin);
     if (texBoard.id == 0) return;
 
-    DrawRectangle(x + 8, y + 8, texBoard.width, texBoard.height, Fade(BLACK, 0.45f));
+    const float boardW = static_cast<float>(texBoard.width);
+    const float boardH = static_cast<float>(texBoard.height);
+    const float framePad = 14.0f;
+    Rectangle frameRect = {
+        static_cast<float>(x) - framePad,
+        static_cast<float>(y) - framePad,
+        boardW + framePad * 2.0f,
+        boardH + framePad * 2.0f
+    };
+
+    DrawRectangleRounded({ frameRect.x + 8.0f, frameRect.y + 10.0f, frameRect.width, frameRect.height }, 0.035f, 16, Fade(BLACK, 0.52f));
+    DrawRectangleRounded(frameRect, 0.035f, 16, Color{ 48, 30, 18, 255 });
+    DrawRectangleRoundedLinesEx(frameRect, 0.035f, 16, 2.0f, Fade(Color{ 212, 175, 110, 255 }, 0.45f));
+
     DrawTexture(texBoard, x, y, WHITE);
-    DrawRectangleLinesEx({ static_cast<float>(x), static_cast<float>(y), static_cast<float>(texBoard.width), static_cast<float>(texBoard.height) }, 2.0f, Fade(BLACK, 0.5f));
-    cell_size = texBoard.height / static_cast<float>(sz + 1);
+    DrawRectangleLinesEx({ static_cast<float>(x), static_cast<float>(y), boardW, boardH }, 2.0f, Fade(Color{ 25, 15, 8, 255 }, 0.75f));
+
+    cell_size = boardH / static_cast<float>(sz + 1);
     margin = cell_size;
 
+    const Color lineColor = Color{ 25, 20, 15, 235 };
+    const float gridStartX = static_cast<float>(x) + margin;
+    const float gridEndX = static_cast<float>(x) + boardW - margin;
+    const float gridStartY = static_cast<float>(y) + margin;
+    const float gridEndY = static_cast<float>(y) + boardH - margin;
+
     for (int i = 0; i < sz; i++) {
-        DrawLine(
-            static_cast<int>(x + margin + i * cell_size),
-            static_cast<int>(y + margin),
-            static_cast<int>(x + margin + i * cell_size),
-            static_cast<int>(y + texBoard.height - margin),
-            BLACK
-        );
-        DrawLine(
-            static_cast<int>(x + margin),
-            static_cast<int>(y + margin + i * cell_size),
-            static_cast<int>(x + texBoard.height - margin),
-            static_cast<int>(y + margin + i * cell_size),
-            BLACK
-        );
+        float thickness = (i == 0 || i == sz - 1) ? 2.2f : 1.2f;
+        float posX = gridStartX + i * cell_size;
+        float posY = gridStartY + i * cell_size;
+        DrawLineEx({ posX, gridStartY }, { posX, gridEndY }, thickness, lineColor);
+        DrawLineEx({ gridStartX, posY }, { gridEndX, posY }, thickness, lineColor);
+    }
+
+    std::vector<std::pair<int, int>> starPoints;
+    if (sz == 9) {
+        starPoints = { {2, 2}, {6, 2}, {4, 4}, {2, 6}, {6, 6} };
+    } else if (sz == 13) {
+        starPoints = { {3, 3}, {9, 3}, {6, 6}, {3, 9}, {9, 9} };
+    } else if (sz == 19) {
+        const int coords[3] = { 3, 9, 15 };
+        for (int c : coords) {
+            for (int r : coords) {
+                starPoints.emplace_back(c, r);
+            }
+        }
+    }
+
+    float starRadius = std::max(4.0f, cell_size * 0.13f);
+    for (const auto& pt : starPoints) {
+        DrawCircleV(GetPixelPosition(pt.first, pt.second), starRadius, Color{ 20, 15, 10, 255 });
+    }
+
+    static const char* kColLetters = "ABCDEFGHJKLMNOPQRST";
+    Font font = (coordFont.texture.id != 0) ? coordFont : GetFontDefault();
+    float fontSize = std::clamp(cell_size * 0.42f, 15.0f, 24.0f);
+    float spacing = 1.0f;
+    Color coordColor = (currentBoardSkin == BoardSkinType::DarkWood)
+        ? Color{ 240, 225, 200, 230 }
+        : Color{ 35, 22, 12, 230 };
+
+    float topCoordCenterY = static_cast<float>(y) + margin * 0.28f;
+    float bottomCoordCenterY = static_cast<float>(y) + boardH - margin * 0.28f;
+    float leftCoordCenterX = static_cast<float>(x) + margin * 0.28f;
+    float rightCoordCenterX = static_cast<float>(x) + boardW - margin * 0.28f;
+
+    for (int i = 0; i < sz; i++) {
+        if (i < 19) {
+            char colBuf[2] = { kColLetters[i], '\0' };
+            Vector2 szCol = MeasureTextEx(font, colBuf, fontSize, spacing);
+            float cx = std::round(gridStartX + i * cell_size - szCol.x / 2.0f);
+            DrawTextEx(font, colBuf, { cx, std::round(topCoordCenterY - szCol.y / 2.0f) }, fontSize, spacing, coordColor);
+            DrawTextEx(font, colBuf, { cx, std::round(bottomCoordCenterY - szCol.y / 2.0f) }, fontSize, spacing, coordColor);
+        }
+
+        std::string rowStr = std::to_string(sz - i);
+        Vector2 szRow = MeasureTextEx(font, rowStr.c_str(), fontSize, spacing);
+        float ry = std::round(gridStartY + i * cell_size - szRow.y / 2.0f);
+        DrawTextEx(font, rowStr.c_str(), { std::round(leftCoordCenterX - szRow.x / 2.0f), ry }, fontSize, spacing, coordColor);
+        DrawTextEx(font, rowStr.c_str(), { std::round(rightCoordCenterX - szRow.x / 2.0f), ry }, fontSize, spacing, coordColor);
     }
 }
 

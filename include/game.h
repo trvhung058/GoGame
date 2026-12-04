@@ -1,18 +1,12 @@
 #pragma once
 #include <future>
 #include <vector>
+#include <atomic>
 #include "raylib.h"
 #include "types.h"     
 #include "game_engine.h"
 #include "board.h" 
 #include "UI.h"
-
-enum class AIDifficulty {
-    Easy,
-    Medium,
-    Hard,
-    Ultimate
-};
 
 class Game {
     private:
@@ -69,7 +63,9 @@ class Game {
         AIDifficulty aiDifficulty = AIDifficulty::Easy;
         float aiThinkTimer = 0.0f;
         bool aiThinking = false;
+        bool hasActiveSession = false;
         std::future<Move> aiFuture;
+        std::atomic<bool> aiCancelRequested{ false };
         bool hasPendingPointlessWarning = false;
         Point pendingWarningCell{ 0, 0 };
         std::string loadErrorMessage;

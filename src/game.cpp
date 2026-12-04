@@ -15,6 +15,10 @@
 
 Game::Game(){
     bool hasSavedGame = loadGame("savegame.json", session);
+    if (hasSavedGame) {
+        aiDifficulty = session.aiDifficulty;
+        hasActiveSession = true;
+    }
     if (!hasSavedGame) {
         createInitialState(session.currentState, 19);
         initializePositionHistory(session);
@@ -441,7 +445,17 @@ void Game::UpdateMenu() {
 
     Vector2 mousePos = GetMousePosition();
     if (ContinueButton.IsClicked(mousePos)) {
-        if (loadGame("savegame.json", session)) {
+        if (hasActiveSession) {
+            selectedBoardSize = static_cast<int>(session.currentState.board.size());
+            board.SetBoardSize(selectedBoardSize);
+            loadErrorMessage.clear();
+            loadErrorExpireTime = 0.0;
+            hasPendingPointlessWarning = false;
+            aiThinkTimer = 0.0f;
+            currentScreen = (session.mode == GameMode::PvE) ? PVE : PVP;
+        } else if (loadGame("savegame.json", session)) {
+            hasActiveSession = true;
+            aiDifficulty = session.aiDifficulty;
             selectedBoardSize = static_cast<int>(session.currentState.board.size());
             board.SetBoardSize(selectedBoardSize);
             aiThinkTimer = 0.0f;
@@ -458,6 +472,8 @@ void Game::UpdateMenu() {
         std::string filePath = openSaveFileDialog();
         if (!filePath.empty()) {
             if (loadGame(filePath, session)) {
+                hasActiveSession = true;
+                aiDifficulty = session.aiDifficulty;
                 selectedBoardSize = static_cast<int>(session.currentState.board.size());
                 board.SetBoardSize(selectedBoardSize);
                 aiThinkTimer = 0.0f;
@@ -562,6 +578,7 @@ void Game::UpdateSelectMode() {
         session.undoHistory.clear();
         session.redoHistory.clear();
         session.mode = GameMode::PvP;
+        hasActiveSession = true;
         aiThinkTimer = 0.0f;
         hasPendingPointlessWarning = false;
         currentScreen = PVP;
@@ -588,6 +605,8 @@ void Game::UpdateSelectDifficulty() {
 
     if (EasyButton.IsClicked(mousePos)) {
         aiDifficulty = AIDifficulty::Easy;
+        session.aiDifficulty = aiDifficulty;
+        hasActiveSession = true;
         createInitialState(session.currentState, selectedBoardSize);
         initializePositionHistory(session);
         session.undoHistory.clear();
@@ -599,6 +618,8 @@ void Game::UpdateSelectDifficulty() {
     }
     else if (MediumButton.IsClicked(mousePos)) {
         aiDifficulty = AIDifficulty::Medium;
+        session.aiDifficulty = aiDifficulty;
+        hasActiveSession = true;
         createInitialState(session.currentState, selectedBoardSize);
         initializePositionHistory(session);
         session.undoHistory.clear();
@@ -610,6 +631,8 @@ void Game::UpdateSelectDifficulty() {
     }
     else if (HardButton.IsClicked(mousePos)) {
         aiDifficulty = AIDifficulty::Hard;
+        session.aiDifficulty = aiDifficulty;
+        hasActiveSession = true;
         createInitialState(session.currentState, selectedBoardSize);
         initializePositionHistory(session);
         session.undoHistory.clear();
@@ -621,6 +644,8 @@ void Game::UpdateSelectDifficulty() {
     }
     else if (UltimateButton.IsClicked(mousePos)) {
         aiDifficulty = AIDifficulty::Ultimate;
+        session.aiDifficulty = aiDifficulty;
+        hasActiveSession = true;
         createInitialState(session.currentState, selectedBoardSize);
         initializePositionHistory(session);
         session.undoHistory.clear();
@@ -902,7 +927,9 @@ void Game::DrawSetting() {
 // ======================= AI TURN HANDLER =======================
 void Game::CancelPendingAI() {
     if (aiFuture.valid()) {
+        aiCancelRequested.store(true);
         aiFuture.wait();
+        aiCancelRequested.store(false);
         try {
             aiFuture.get();
         } catch (...) {
@@ -955,15 +982,16 @@ void Game::HandleAITurn() {
     PositionHistory historyCopy = session.positionHistory;
     AIDifficulty difficulty = aiDifficulty;
 
-    aiFuture = std::async(std::launch::async, [stateCopy, historyCopy, difficulty]() -> Move {
+    aiCancelRequested.store(false);
+    aiFuture = std::async(std::launch::async, [stateCopy, historyCopy, difficulty, cancelRequested = &aiCancelRequested]() -> Move {
         if (difficulty == AIDifficulty::Easy) {
             return chooseEasyMove(stateCopy, historyCopy);
         } else if (difficulty == AIDifficulty::Medium) {
             return chooseMediumMove(stateCopy, Stone::White, historyCopy);
         } else if (difficulty == AIDifficulty::Hard) {
-            return chooseHardMove(stateCopy, Stone::White, historyCopy);
+            return chooseHardMove(stateCopy, Stone::White, historyCopy, cancelRequested);
         } else if (difficulty == AIDifficulty::Ultimate) {
-            return chooseUltimateMove(stateCopy, Stone::White, historyCopy);
+            return chooseUltimateMove(stateCopy, Stone::White, historyCopy, cancelRequested);
         }
         return Move{ true, {0, 0} };
     });

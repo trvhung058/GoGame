@@ -13,6 +13,7 @@ enum class TerritoryOwner {
     White
 };
 enum class GameMode { PvP, PvE };
+enum class AIDifficulty { Easy, Medium, Hard, Ultimate };
 
 using TerritoryMap = std::vector<std::vector<TerritoryOwner>>;
 using DeadStoneMap = std::vector<std::vector<bool>>;
@@ -48,6 +49,7 @@ struct GameSession {
     std::vector<SessionSnapshot> redoHistory;
     PositionHistory positionHistory;
     GameMode mode = GameMode::PvP;
+    AIDifficulty aiDifficulty = AIDifficulty::Easy;
 };
 
 struct Score {

@@ -80,6 +80,8 @@ Move chooseEasyMove(const SessionSnapshot& state, const PositionHistory& positio
     return allLegalMoves[dist(rng)];
 }
 
+// AI-assisted (W09): see AI02. Influence-map territory estimation, group health
+// (atari / 2-liberty danger / liberties), and early-game line efficiency.
 int evaluatePosition(const SessionSnapshot& state, Stone aiColor) {
     if (aiColor != Stone::Black && aiColor != Stone::White) {
         throw std::invalid_argument("AI color must be either Black or White.");
@@ -88,52 +90,162 @@ int evaluatePosition(const SessionSnapshot& state, Stone aiColor) {
         Score areaScore = calculateAreaScore(state, kKomi);
         double aiScore = (aiColor == Stone::Black ? areaScore.black : areaScore.white);
         double opponentScore = (aiColor == Stone::Black ? areaScore.white : areaScore.black);
-        return static_cast<int>((aiScore - opponentScore) * 2.0); // Multiply by 2 to convert to integer
+        return static_cast<int>(std::round((aiScore - opponentScore) * 10.0));
     }
 
-    const Stone opponentColor = aiColor == Stone::Black ? Stone::White : Stone::Black;
-    SessionSnapshot scoringState = state;
-    scoringState.phase = GamePhase::Scoring;
-    scoringState.territoryProposal = generateTerritoryProposal(scoringState);
-    Score areaScore = calculateAreaScore(scoringState, kKomi);
-    double aiScore = (aiColor == Stone::Black ? areaScore.black : areaScore.white);
-    double opponentScore = (aiColor == Stone::Black ? areaScore.white : areaScore.black);
-    const int areaScoreDifference = static_cast<int>((aiScore - opponentScore) * 2.0);
+    const int n = static_cast<int>(state.board.size());
+    if (n <= 0 || n > 19) {
+        return 0;
+    }
+    const Stone opponentColor = (aiColor == Stone::Black) ? Stone::White : Stone::Black;
+    const int dx[4] = { -1, 1, 0, 0 };
+    const int dy[4] = { 0, 0, -1, 1 };
 
-    std::vector<std::vector<bool>> visited;
-    visited.reserve(state.board.size());
-    for (const auto& column : state.board) {
-        visited.emplace_back(column.size(), false);
+    // 1. Base stone count + komi + influence map initialization
+    double inf[19][19];
+    double nextInf[19][19];
+    int aiStones = 0;
+    int oppStones = 0;
+    for (int c = 0; c < n; ++c) {
+        for (int r = 0; r < n; ++r) {
+            const Stone s = state.board[c][r];
+            if (s == aiColor) {
+                ++aiStones;
+                inf[c][r] = 100.0;
+            } else if (s == opponentColor) {
+                ++oppStones;
+                inf[c][r] = -100.0;
+            } else {
+                inf[c][r] = 0.0;
+            }
+        }
     }
 
-    int aiAtariStones = 0;
-    int opponentAtariStones = 0;
-    for (std::size_t col = 0; col < state.board.size(); ++col) {
-        for (std::size_t row = 0; row < state.board[col].size(); ++row) {
-            const Stone stone = state.board[col][row];
-            if (stone == Stone::Empty || visited[col][row]) {
+    const int totalStones = aiStones + oppStones;
+    const bool earlyGame = totalStones < (n * n) / 3;
+    double score = static_cast<double>(aiStones - oppStones) +
+                   (aiColor == Stone::White ? kKomi : -kKomi);
+
+    // 2. 3-pass influence diffusion: stones radiate territory to nearby empty points.
+    //    3rd/4th-line stones radiate in all 4 directions; 1st-line edge stones waste radiation.
+    for (int pass = 0; pass < 3; ++pass) {
+        for (int c = 0; c < n; ++c) {
+            for (int r = 0; r < n; ++r) {
+                if (state.board[c][r] != Stone::Empty) {
+                    nextInf[c][r] = inf[c][r];
+                    continue;
+                }
+                double sum = 0.0;
+                for (int d = 0; d < 4; ++d) {
+                    const int nc = c + dx[d];
+                    const int nr = r + dy[d];
+                    if (nc >= 0 && nc < n && nr >= 0 && nr < n) {
+                        sum += inf[nc][nr];
+                    }
+                }
+                nextInf[c][r] = 0.5 * inf[c][r] + 0.125 * sum;
+            }
+        }
+        for (int c = 0; c < n; ++c) {
+            for (int r = 0; r < n; ++r) {
+                inf[c][r] = nextInf[c][r];
+            }
+        }
+    }
+
+    for (int c = 0; c < n; ++c) {
+        for (int r = 0; r < n; ++r) {
+            if (state.board[c][r] != Stone::Empty) {
+                continue;
+            }
+            const double v = inf[c][r];
+            if (v > 45.0) {
+                score += 1.0;
+            } else if (v > 20.0) {
+                score += 0.65;
+            } else if (v < -45.0) {
+                score -= 1.0;
+            } else if (v < -20.0) {
+                score -= 0.65;
+            }
+        }
+    }
+
+    // 3. Group health (atari, 2-liberty danger, liberty count) & line efficiency
+    bool visited[19][19] = {};
+    int libStamp[19][19] = {};
+    int stamp = 0;
+    Point stack[361];
+
+    for (int c = 0; c < n; ++c) {
+        for (int r = 0; r < n; ++r) {
+            const Stone stone = state.board[c][r];
+            if (stone == Stone::Empty || visited[c][r]) {
                 continue;
             }
 
-            const std::vector<Point> group = findGroup(state, {
-                col,
-                row
-            });
-            for (const Point& point : group) {
-                visited[point.col][point.row] = true;
+            ++stamp;
+            int top = 0;
+            stack[top++] = { static_cast<std::size_t>(c), static_cast<std::size_t>(r) };
+            visited[c][r] = true;
+            int groupSize = 0;
+            int liberties = 0;
+
+            while (top > 0) {
+                const Point cur = stack[--top];
+                ++groupSize;
+                for (int d = 0; d < 4; ++d) {
+                    const int nc = static_cast<int>(cur.col) + dx[d];
+                    const int nr = static_cast<int>(cur.row) + dy[d];
+                    if (nc < 0 || nc >= n || nr < 0 || nr >= n) {
+                        continue;
+                    }
+                    const Stone nb = state.board[nc][nr];
+                    if (nb == Stone::Empty) {
+                        if (libStamp[nc][nr] != stamp) {
+                            libStamp[nc][nr] = stamp;
+                            ++liberties;
+                        }
+                    } else if (nb == stone && !visited[nc][nr]) {
+                        visited[nc][nr] = true;
+                        stack[top++] = { static_cast<std::size_t>(nc), static_cast<std::size_t>(nr) };
+                    }
+                }
             }
 
-            if (countLiberties(state, group) == 1) {
-                if (stone == aiColor) {
-                    aiAtariStones += static_cast<int>(group.size());
-                } else if (stone == opponentColor) {
-                    opponentAtariStones += static_cast<int>(group.size());
+            const double sign = (stone == aiColor) ? 1.0 : -1.0;
+            if (liberties == 1) {
+                // Big penalty for own group in atari; big bonus for opponent group in atari
+                score -= sign * (3.5 * groupSize + 2.0);
+            } else if (liberties == 2) {
+                score -= sign * (0.9 * groupSize);
+            } else {
+                score += sign * 0.25 * std::min(liberties, 8);
+            }
+        }
+    }
+
+    // Penalize crawling on the 1st line during early/mid-game
+    if (earlyGame) {
+        for (int c = 0; c < n; ++c) {
+            for (int r = 0; r < n; ++r) {
+                const Stone s = state.board[c][r];
+                if (s == Stone::Empty) {
+                    continue;
+                }
+                const int edgeDist = std::min({ c, r, n - 1 - c, n - 1 - r });
+                if (edgeDist == 0) {
+                    score += (s == aiColor ? -0.6 : 0.6);
+                } else if (n >= 13 && (edgeDist == 2 || edgeDist == 3)) {
+                    score += (s == aiColor ? 0.25 : -0.25);
+                } else if (n == 9 && edgeDist == 2) {
+                    score += (s == aiColor ? 0.25 : -0.25);
                 }
             }
         }
     }
 
-    return areaScoreDifference + 3 * (opponentAtariStones - aiAtariStones);
+    return static_cast<int>(std::round(score * 10.0));
 }
 
 namespace {
@@ -141,182 +253,342 @@ namespace {
         return std::find(positionHistory.begin(), positionHistory.end(), board) != positionHistory.end();
     }
 
+    // AI-assisted (W09): see AI02. Fast opening key points, own-eye filter, and
+    // two-pass candidate generation with precomputed group liberties.
+    bool isOpeningKeyPoint(int c, int r, int n) {
+        if (n == 19) {
+            return (c == 3 || c == 9 || c == 15) && (r == 3 || r == 9 || r == 15);
+        }
+        if (n == 13) {
+            return (c == 3 || c == 6 || c == 9) && (r == 3 || r == 6 || r == 9);
+        }
+        if (n == 9) {
+            return (c == 2 || c == 4 || c == 6) && (r == 2 || r == 4 || r == 6);
+        }
+        return c == n / 2 && r == n / 2;
+    }
+
+    bool isOwnEyePoint(const BoardGrid& board, int c, int r, Stone color) {
+        const int n = static_cast<int>(board.size());
+        const Stone enemy = (color == Stone::Black) ? Stone::White : Stone::Black;
+        const int dx[4] = { -1, 1, 0, 0 };
+        const int dy[4] = { 0, 0, -1, 1 };
+        for (int d = 0; d < 4; ++d) {
+            const int nc = c + dx[d];
+            const int nr = r + dy[d];
+            if (nc >= 0 && nc < n && nr >= 0 && nr < n) {
+                if (board[nc][nr] != color) {
+                    return false;
+                }
+            }
+        }
+        int enemyDiags = 0;
+        int offBoardDiags = 0;
+        for (int dc = -1; dc <= 1; dc += 2) {
+            for (int dr = -1; dr <= 1; dr += 2) {
+                const int nc = c + dc;
+                const int nr = r + dr;
+                if (nc < 0 || nc >= n || nr < 0 || nr >= n) {
+                    ++offBoardDiags;
+                } else if (board[nc][nr] == enemy) {
+                    ++enemyDiags;
+                }
+            }
+        }
+        return offBoardDiags > 0 ? enemyDiags == 0 : enemyDiags <= 1;
+    }
+
     std::vector<Move> generateCandidateMoves(const SessionSnapshot& state, Stone aiColor, bool maximizingPlayer, const PositionHistory& positionHistory, const std::chrono::steady_clock::time_point* deadline = nullptr, bool* timeOut = nullptr, const std::atomic<bool>* cancelRequested = nullptr) {
         if (aiColor != Stone::Black && aiColor != Stone::White) {
             throw std::invalid_argument("AI color must be either Black or White.");
         }
-
         if (state.phase != GamePhase::Playing) {
             throw std::invalid_argument("Cannot generate moves when the game is not in the Playing phase.");
         }
 
-        GameSession tempSession;
-        tempSession.currentState = state;
-        tempSession.positionHistory = positionHistory;
-        
-        std::vector<std::tuple<Point, int, bool>> moveScores;
-        std::vector<std::pair<Point, int>> captureMoves;
-        std::vector<std::pair<Point, int>> savingMoves;
-        const int neighborColOffsets[] = {0, 0, -1, 1};
-        const int neighborRowOffsets[] = {-1, 1, 0, 0};
-        bool scanTimedOut = false;
-        for (std::size_t col = 0; col < state.board.size(); ++col) {
-            for (std::size_t row = 0; row < state.board[col].size(); ++row) {
-                if (state.board[col][row] == Stone::Empty) {
-                    SessionSnapshot tempState = state;
-                    Point position{col, row};
-                    if (tryPlayStone(tempState, position)) {
-                        if (!containsPosition(positionHistory, tempState.board)) {
-                            bool warn = shouldWarnAboutPointlessMove(tempSession, position);
-                            const int score = evaluatePosition(tempState, aiColor);
-                            moveScores.push_back({position, score, warn});
-                            const bool capturedStone = state.sideToMove == Stone::Black
-                                ? tempState.capturedByBlack > state.capturedByBlack
-                                : tempState.capturedByWhite > state.capturedByWhite;
-                            if (capturedStone) {
-                                captureMoves.push_back({position, score});
+        const int n = static_cast<int>(state.board.size());
+        const Stone me = state.sideToMove;
+        const Stone enemy = (me == Stone::Black) ? Stone::White : Stone::Black;
+        const int dx[4] = { -1, 1, 0, 0 };
+        const int dy[4] = { 0, 0, -1, 1 };
+
+        // Pass 0: Precompute each stone's group size and liberty count in one O(N^2) sweep.
+        int groupLibs[19][19] = {};
+        int groupSz[19][19] = {};
+        bool visited[19][19] = {};
+        int libStamp[19][19] = {};
+        int stamp = 0;
+        Point stack[361];
+        Point groupCells[361];
+        int totalStones = 0;
+
+        for (int c = 0; c < n; ++c) {
+            for (int r = 0; r < n; ++r) {
+                const Stone s = state.board[c][r];
+                if (s == Stone::Empty) {
+                    continue;
+                }
+                ++totalStones;
+                if (visited[c][r]) {
+                    continue;
+                }
+                ++stamp;
+                int top = 0;
+                int gCount = 0;
+                int libs = 0;
+                stack[top++] = { static_cast<std::size_t>(c), static_cast<std::size_t>(r) };
+                visited[c][r] = true;
+                while (top > 0) {
+                    const Point cur = stack[--top];
+                    groupCells[gCount++] = cur;
+                    for (int d = 0; d < 4; ++d) {
+                        const int nc = static_cast<int>(cur.col) + dx[d];
+                        const int nr = static_cast<int>(cur.row) + dy[d];
+                        if (nc < 0 || nc >= n || nr < 0 || nr >= n) {
+                            continue;
+                        }
+                        const Stone nb = state.board[nc][nr];
+                        if (nb == Stone::Empty) {
+                            if (libStamp[nc][nr] != stamp) {
+                                libStamp[nc][nr] = stamp;
+                                ++libs;
                             }
+                        } else if (nb == s && !visited[nc][nr]) {
+                            visited[nc][nr] = true;
+                            stack[top++] = { static_cast<std::size_t>(nc), static_cast<std::size_t>(nr) };
+                        }
+                    }
+                }
+                for (int i = 0; i < gCount; ++i) {
+                    groupLibs[groupCells[i].col][groupCells[i].row] = libs;
+                    groupSz[groupCells[i].col][groupCells[i].row] = gCount;
+                }
+            }
+        }
 
-                            for (std::size_t neighborIndex = 0; neighborIndex < 4; ++neighborIndex) {
-                                const std::size_t neighborCol = position.col + neighborColOffsets[neighborIndex];
-                                const std::size_t neighborRow = position.row + neighborRowOffsets[neighborIndex];
-                                if (!isOnBoard(neighborCol, neighborRow, state.board.size()) ||
-                                    state.board[neighborCol][neighborRow] != state.sideToMove) {
-                                    continue;
-                                }
+        const bool earlyGame = totalStones < (n * n) / 3;
 
-                                const std::vector<Point> previousGroup = findGroup(state, {neighborCol, neighborRow});
-                                if (countLiberties(state, previousGroup) != 1) {
-                                    continue;
-                                }
-                                const std::vector<Point> updatedGroup = findGroup(tempState, {neighborCol, neighborRow});
-                                if (countLiberties(tempState, updatedGroup) > 1) {
-                                    savingMoves.push_back({position, score});
-                                    break;
-                                }
+        // Pass 1: Fast read-only filter + local tactical/positional heuristic (no board copies).
+        struct PreCandidate {
+            Point pos;
+            int localScore;
+            bool urgent;
+        };
+        std::vector<PreCandidate> preCandidates;
+        preCandidates.reserve(n * n);
+
+        for (int c = 0; c < n; ++c) {
+            for (int r = 0; r < n; ++r) {
+                if (state.board[c][r] != Stone::Empty) {
+                    continue;
+                }
+                if (isOwnEyePoint(state.board, c, r, me)) {
+                    continue;
+                }
+
+                // Check proximity to existing stones (within Chebyshev distance 2)
+                bool nearStone = false;
+                if (totalStones > 0) {
+                    const int cMin = std::max(0, c - 2);
+                    const int cMax = std::min(n - 1, c + 2);
+                    const int rMin = std::max(0, r - 2);
+                    const int rMax = std::min(n - 1, r + 2);
+                    for (int cc = cMin; cc <= cMax && !nearStone; ++cc) {
+                        for (int rr = rMin; rr <= rMax; ++rr) {
+                            if (state.board[cc][rr] != Stone::Empty) {
+                                nearStone = true;
+                                break;
                             }
                         }
                     }
                 }
-                if ((deadline && std::chrono::steady_clock::now() >= *deadline) ||
-                    isCancelled(cancelRequested)) {
-                    if (timeOut) {
-                        *timeOut = true;
-                    }
-                    scanTimedOut = true;
-                    break;
-                }
-            }
-            if (scanTimedOut) {
-                break;
-            }
-        }
 
-        if (scanTimedOut && moveScores.empty()) {
-            for (std::size_t col = 0; col < state.board.size(); ++col) {
-                for (std::size_t row = 0; row < state.board[col].size(); ++row) {
-                    if (state.board[col][row] != Stone::Empty) {
+                const bool keyPoint = isOpeningKeyPoint(c, r, n);
+                if (totalStones > 0 && !nearStone && !keyPoint) {
+                    continue;
+                }
+                if (totalStones == 0 && !keyPoint) {
+                    continue;
+                }
+
+                int localScore = 0;
+                bool urgent = false;
+                int adjEnemy = 0;
+                int adjFriendly = 0;
+                for (int d = 0; d < 4; ++d) {
+                    const int nc = c + dx[d];
+                    const int nr = r + dy[d];
+                    if (nc < 0 || nc >= n || nr < 0 || nr >= n) {
                         continue;
                     }
-                    SessionSnapshot tempState = state;
-                    Point position{col, row};
-                    if (tryPlayStone(tempState, position) &&
-                        !containsPosition(positionHistory, tempState.board)) {
-                        return {{false, position}};
+                    const Stone nb = state.board[nc][nr];
+                    if (nb == enemy) {
+                        ++adjEnemy;
+                        if (groupLibs[nc][nr] == 1) {
+                            localScore += 220 + 25 * groupSz[nc][nr];
+                            urgent = true;
+                        } else if (groupLibs[nc][nr] == 2) {
+                            localScore += 85 + 10 * groupSz[nc][nr];
+                            urgent = true;
+                        }
+                    } else if (nb == me) {
+                        ++adjFriendly;
+                        if (groupLibs[nc][nr] == 1) {
+                            localScore += 180 + 20 * groupSz[nc][nr];
+                            urgent = true;
+                        }
                     }
                 }
-            }
-        }
 
-        if (moveScores.empty()) {
-            SessionSnapshot passState = state;
-            if (tryPass(passState)) {
-                return {{true, {0, 0}}}; // Pass move
-            } else {
-                throw std::runtime_error("No legal moves available and cannot pass.");
+                if (!state.lastMove.isPass) {
+                    const int dist = std::max(
+                        std::abs(c - static_cast<int>(state.lastMove.position.col)),
+                        std::abs(r - static_cast<int>(state.lastMove.position.row)));
+                    if (dist == 1) {
+                        localScore += 36;
+                    } else if (dist == 2) {
+                        localScore += 18;
+                    }
+                }
+
+                if (adjEnemy > 0) localScore += 14;
+                if (adjFriendly > 0) localScore += 10;
+
+                const int edgeDist = std::min({ c, r, n - 1 - c, n - 1 - r });
+                if (edgeDist == 0 && !urgent) {
+                    localScore -= earlyGame ? 45 : 18;
+                } else if (edgeDist == 1 && !urgent && earlyGame && n >= 13) {
+                    localScore -= 12;
+                } else if ((n >= 13 && (edgeDist == 2 || edgeDist == 3)) || (n == 9 && edgeDist == 2)) {
+                    localScore += earlyGame ? 18 : 6;
+                }
+                if (keyPoint && earlyGame) {
+                    localScore += 22;
+                }
+
+                preCandidates.push_back({ { static_cast<std::size_t>(c), static_cast<std::size_t>(r) }, localScore, urgent });
             }
         }
 
         static std::mt19937 rng(std::random_device{}());
-        std::vector<std::tuple<Point, int, bool>> unflaggedMoves;
-        unflaggedMoves.reserve(moveScores.size());
-        for (const auto& moveScore : moveScores) {
-            if (!std::get<2>(moveScore)) {
-                unflaggedMoves.push_back(moveScore);
+        std::shuffle(preCandidates.begin(), preCandidates.end(), rng);
+        std::stable_sort(preCandidates.begin(), preCandidates.end(), [](const PreCandidate& a, const PreCandidate& b) {
+            if (a.urgent != b.urgent) return a.urgent > b.urgent;
+            return a.localScore > b.localScore;
+        });
+
+        constexpr std::size_t kMaxPreCandidates = 22;
+        if (preCandidates.size() > kMaxPreCandidates) {
+            std::size_t keep = kMaxPreCandidates;
+            while (keep < preCandidates.size() && preCandidates[keep].urgent) {
+                ++keep;
             }
+            preCandidates.resize(keep);
         }
 
-        std::shuffle(unflaggedMoves.begin(), unflaggedMoves.end(), rng);
-        std::stable_sort(unflaggedMoves.begin(), unflaggedMoves.end(), [maximizingPlayer](const auto& a, const auto& b) {
-            return maximizingPlayer
-                ? std::get<1>(a) > std::get<1>(b)
-                : std::get<1>(a) < std::get<1>(b);
-        });
-        std::stable_sort(captureMoves.begin(), captureMoves.end(), [maximizingPlayer](const auto& a, const auto& b) {
-            return maximizingPlayer ? a.second > b.second : a.second < b.second;
-        });
-        std::stable_sort(savingMoves.begin(), savingMoves.end(), [maximizingPlayer](const auto& a, const auto& b) {
-            return maximizingPlayer ? a.second > b.second : a.second < b.second;
-        });
+        // Pass 2: Validate legality & evaluate only the top ~22 pre-candidates.
+        struct RankedMove {
+            Point pos;
+            int score;
+            bool tactical;
+            bool selfAtari;
+        };
+        std::vector<RankedMove> legalMoves;
+        legalMoves.reserve(preCandidates.size());
+        bool scanTimedOut = false;
 
-        std::vector<Move> candidates;
-        for (std::size_t i = 0; i < std::min(unflaggedMoves.size(), static_cast<std::size_t>(12)); ++i) {
-            candidates.push_back({false, std::get<0>(unflaggedMoves[i])});
+        for (const PreCandidate& pre : preCandidates) {
+            if ((deadline && std::chrono::steady_clock::now() >= *deadline) ||
+                isCancelled(cancelRequested)) {
+                if (timeOut) {
+                    *timeOut = true;
+                }
+                scanTimedOut = true;
+                break;
+            }
+
+            SessionSnapshot tempState = state;
+            if (!tryPlayStone(tempState, pre.pos)) {
+                continue;
+            }
+            if (containsPosition(positionHistory, tempState.board)) {
+                continue;
+            }
+
+            const bool capturedStone = (me == Stone::Black)
+                ? (tempState.capturedByBlack > state.capturedByBlack)
+                : (tempState.capturedByWhite > state.capturedByWhite);
+
+            bool selfAtari = false;
+            if (!capturedStone) {
+                const std::vector<Point> ownGroup = findGroup(tempState, pre.pos);
+                if (countLiberties(tempState, ownGroup) == 1) {
+                    selfAtari = true;
+                }
+            }
+
+            const int eval = evaluatePosition(tempState, aiColor);
+            legalMoves.push_back({ pre.pos, eval, capturedStone || pre.urgent, selfAtari });
         }
 
-        std::size_t additionalCaptureCount = 0;
-        for (const auto& captureMove : captureMoves) {
-            const Point& position = captureMove.first;
-            const auto existingMove = std::find_if(candidates.begin(), candidates.end(), [&position](const Move& move) {
-                return !move.isPass &&
-                    move.position.col == position.col &&
-                    move.position.row == position.row;
-            });
-            if (existingMove == candidates.end()) {
-                candidates.push_back({false, position});
-                ++additionalCaptureCount;
-                if (additionalCaptureCount == 4) {
+        // Fallback if all filtered points were illegal (e.g., very late endgame): scan board for any legal non-eye move.
+        if (legalMoves.empty() && !scanTimedOut) {
+            for (int c = 0; c < n; ++c) {
+                for (int r = 0; r < n; ++r) {
+                    if (state.board[c][r] != Stone::Empty || isOwnEyePoint(state.board, c, r, me)) {
+                        continue;
+                    }
+                    Point pos{ static_cast<std::size_t>(c), static_cast<std::size_t>(r) };
+                    SessionSnapshot tempState = state;
+                    if (tryPlayStone(tempState, pos) && !containsPosition(positionHistory, tempState.board)) {
+                        legalMoves.push_back({ pos, evaluatePosition(tempState, aiColor), false, false });
+                        if (legalMoves.size() >= 12) {
+                            break;
+                        }
+                    }
+                }
+                if (legalMoves.size() >= 12) {
                     break;
                 }
             }
         }
 
-        std::size_t additionalSavingCount = 0;
-        for (const auto& savingMove : savingMoves) {
-            const Point& position = savingMove.first;
-            const auto existingMove = std::find_if(candidates.begin(), candidates.end(), [&position](const Move& move) {
-                return !move.isPass &&
-                    move.position.col == position.col &&
-                    move.position.row == position.row;
-            });
-            if (existingMove == candidates.end()) {
-                candidates.push_back({false, position});
-                ++additionalSavingCount;
-                if (additionalSavingCount == 4) {
-                    break;
-                }
-            }
-        }
-
-        if (scanTimedOut && candidates.empty() && !moveScores.empty()) {
-            const auto bestMove = std::max_element(
-                moveScores.begin(),
-                moveScores.end(),
-                [maximizingPlayer](const auto& a, const auto& b) {
-                    return maximizingPlayer
-                        ? std::get<1>(a) < std::get<1>(b)
-                        : std::get<1>(a) > std::get<1>(b);
-                });
-            candidates.push_back({false, std::get<0>(*bestMove)});
-        }
-
-        const bool shouldOfferPass = !scanTimedOut &&
-            (state.consecutivePasses > 0 || unflaggedMoves.empty());
-
-        if (shouldOfferPass) {
+        if (legalMoves.empty()) {
             SessionSnapshot passState = state;
             if (tryPass(passState)) {
-                candidates.push_back({true, {0, 0}});
+                return { { true, { 0, 0 } } };
+            }
+            throw std::runtime_error("No legal moves available and cannot pass.");
+        }
+
+        // Prefer non-self-atari moves; order best-first for strong Alpha-Beta pruning.
+        std::vector<RankedMove> ordered;
+        ordered.reserve(legalMoves.size());
+        for (const RankedMove& m : legalMoves) {
+            if (!m.selfAtari) {
+                ordered.push_back(m);
+            }
+        }
+        if (ordered.empty()) {
+            ordered = legalMoves;
+        }
+
+        std::stable_sort(ordered.begin(), ordered.end(), [maximizingPlayer](const RankedMove& a, const RankedMove& b) {
+            return maximizingPlayer ? (a.score > b.score) : (a.score < b.score);
+        });
+
+        constexpr std::size_t kMaxCandidates = 12;
+        std::vector<Move> candidates;
+        candidates.reserve(kMaxCandidates + 2);
+        for (std::size_t i = 0; i < std::min(ordered.size(), kMaxCandidates); ++i) {
+            candidates.push_back({ false, ordered[i].pos });
+        }
+
+        // Offer pass if opponent just passed (so AI can accept a winning pass).
+        if (!scanTimedOut && state.consecutivePasses > 0) {
+            SessionSnapshot passState = state;
+            if (tryPass(passState)) {
+                candidates.push_back({ true, { 0, 0 } });
             }
         }
 
@@ -473,7 +745,8 @@ Move chooseHardMove(const SessionSnapshot& state, Stone aiColor, const PositionH
     }
 
     Move bestMove = candidateMoves[0];
-    constexpr int kMaxHardDepth = 3;
+    // AI-assisted (W09): see AI02.
+    constexpr int kMaxHardDepth = 4;
     for (int depth = 1;
          depth <= kMaxHardDepth && std::chrono::steady_clock::now() < deadline &&
              !isCancelled(cancelRequested);
@@ -537,7 +810,7 @@ Move chooseHardMove(const SessionSnapshot& state, Stone aiColor, const PositionH
 }
 
 // =============================================================================
-// BEGIN AI-GENERATED SECTION: Ultimate AI
+// BEGIN AI-GENERATED SECTION (W09): see AI01 (Ultimate AI)
 // Multi-threaded MCTS + RAVE + heavy playouts + heuristic priors
 // =============================================================================
 // Uses root-parallel Monte Carlo Tree Search across multiple CPU threads:
@@ -1546,5 +1819,5 @@ Move chooseUltimateMove(const SessionSnapshot& state, Stone aiColor, const Posit
     return Move{ false, { static_cast<std::size_t>(bestMove / root.n), static_cast<std::size_t>(bestMove % root.n) } };
 }
 // =============================================================================
-// END AI-GENERATED SECTION: Ultimate AI
+// END AI-GENERATED SECTION (W09): see AI01 (Ultimate AI)
 // =============================================================================
